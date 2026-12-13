@@ -2,7 +2,7 @@ import {
   BLACK, RULES_ID, applyLegalMove, colorName, legalMoves, newGame,
   parseMove, playMove,
 } from "./bridget-rules.mjs";
-import { ENGINE_VERSION, chooseMove, seededRandom } from "./bridget-ai.mjs";
+import { ENGINE_VERSION, WIN, chooseMove, seededRandom } from "./bridget-ai.mjs";
 
 export const RECORD_FORMAT = "bridget-game";
 export const RECORD_VERSION = 1;
@@ -18,6 +18,29 @@ export function recordResult(game) {
     reason: game.outcome.reason,
     edge: { black: game.outcome.edge[0], white: game.outcome.edge[1] },
   };
+}
+
+function validEvaluation(entry) {
+  return Number.isFinite(entry?.score) && Math.abs(entry.score) <= WIN
+    && (entry.source === "search" || entry.source === "opening-book")
+    && Number.isInteger(entry.depth) && entry.depth >= 0 && entry.depth <= 28;
+}
+
+export function recordEvaluation(analysis, turn) {
+  if (!Number.isFinite(analysis?.score)) return null;
+  const entry = {
+    score: turn === BLACK ? analysis.score : -analysis.score,
+    source: analysis.backend === "opening-book" ? "opening-book" : "search",
+    depth: analysis.depth,
+  };
+  return validEvaluation(entry) ? entry : null;
+}
+
+export function recordedEvaluations(record) {
+  const entries = record.evaluations;
+  if (!Array.isArray(entries) || entries.length !== record.moves.length) return record.moves.map(() => null);
+  // Evaluation is optional metadata. An old or malformed entry leaves a gap in the graph.
+  return record.moves.map((_, index) => validEvaluation(entries[index]) ? entries[index] : null);
 }
 
 export function replay(record) {

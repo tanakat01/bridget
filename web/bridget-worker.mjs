@@ -1,5 +1,5 @@
 import { SEARCH_LEVELS, chooseMove } from "./bridget-ai.mjs";
-import { BOOK_PLIES, OPENING_BOOK_ID, loadOpeningBook, openingBookMove } from "./bridget-book.mjs";
+import { BOOK_PLIES, OPENING_BOOK_ID, loadOpeningBook, openingBookChoice } from "./bridget-book.mjs";
 import { BROWSER_MODEL_ID, REFERENCE_MODEL_ID, modelOptions } from "./bridget-model.mjs";
 import { makeRecord, replay } from "./bridget-records.mjs";
 import { WASM_SEARCH_LIMITS, loadWasmEngine } from "./bridget-wasm.mjs";
@@ -22,9 +22,10 @@ self.onmessage = async ({ data }) => {
     const { game } = replay({ ...makeRecord(), moves: data.moves });
     if (model === BROWSER_MODEL_ID && data.openingBook === OPENING_BOOK_ID && game.ply < BOOK_PLIES) {
       openingBook ??= loadOpeningBook().catch(() => null);
-      const move = openingBookMove(await openingBook, game, data.seed);
-      if (move) {
-        self.postMessage({ id: data.id, token: move.token, backend: "opening-book" });
+      const choice = openingBookChoice(await openingBook, game, data.seed);
+      if (choice) {
+        const { move, score, depth } = choice;
+        self.postMessage({ id: data.id, token: move.token, score, depth, backend: "opening-book" });
         return;
       }
     }
@@ -51,7 +52,8 @@ self.onmessage = async ({ data }) => {
     }
     const backend = result ? "rust-wasm" : "javascript";
     result ??= chooseMove(game, options);
-    self.postMessage({ id: data.id, token: result.move?.token, depth: result.depth, nodes: result.nodes, backend });
+    const { move, score, depth, nodes } = result;
+    self.postMessage({ id: data.id, token: move?.token, score, depth, nodes, backend });
   } catch (error) {
     self.postMessage({ id: data.id, error: error.message });
   }

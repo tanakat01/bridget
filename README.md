@@ -26,6 +26,10 @@ AIはブラウザのWeb Worker内で動きます。同梱のRust/WebAssemblyエ�
 
 The browser runs the bundled Rust/WebAssembly engine in a Web Worker and falls back to the JavaScript engine if Wasm cannot load. The browser and CLI share the rules and record validation.
 
+盤の下のグラフにAI着手時の評価値を表示します。プラスは黒有利、マイナスは白有利です。枠付きの棒は定跡に保存された評価値で、勝ちを示す探索値は上下端のマーカーで表示します。人間の手や評価値のない手は空欄です。保存したJSON棋譜にも評価値が含まれ、再生中はグラフから着手を選べます。
+
+The chart below the board shows the AI's evaluation when it chose each move. Positive values favor Black and negative values favor White. Outlined bars show opening-book scores. Markers at the top or bottom indicate the engine's win score. Human moves and unscored moves leave gaps. Saved JSON records include the scores, and selecting a move on the chart seeks to that move during replay.
+
 ## GitHub Pagesで公開 / Deploy to GitHub Pages
 
 1. `tanakat01/bridget` を空の公開リポジトリとして作成し、このソース一式を `main` ブランチへプッシュします。 / Create an empty public repository named `tanakat01/bridget` and push these files to `main`.

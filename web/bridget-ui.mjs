@@ -3,9 +3,10 @@ import {
 } from "./bridget-rules.mjs";
 import { ENGINE_VERSION } from "./bridget-ai.mjs";
 import { OPENING_BOOK_ID } from "./bridget-book.mjs";
+import { createEvaluationChart } from "./bridget-evaluation-chart.mjs";
 import { translate } from "./bridget-language.mjs";
 import { BROWSER_MODEL_ID, REFERENCE_MODEL_ID } from "./bridget-model.mjs";
-import { makeRecord, recordResult, replay } from "./bridget-records.mjs";
+import { makeRecord, recordEvaluation, recordResult, recordedEvaluations, replay } from "./bridget-records.mjs";
 import { paintProjection } from "./bridget-projection.mjs";
 
 const byId = (id) => document.getElementById(id);
@@ -72,6 +73,17 @@ let replayData = replay(currentRecord);
 let replayIndex = 0;
 let openedRecord = false;
 let loadRevision = 0;
+let liveEvaluationPly = null;
+
+const renderEvaluation = createEvaluationChart(byId("evaluation-panel"), (ply) => {
+  if (mode === "replay") {
+    stopPlayback();
+    seek(ply);
+  } else {
+    liveEvaluationPly = ply;
+    renderEvaluation(gameRecord, liveEvaluationPly, language);
+  }
+});
 
 for (let index = 0; index < 64; index++) {
   const button = document.createElement("button");
@@ -177,11 +189,14 @@ function candidateMoves() {
   return liveOptions.get(4 * anchor + selected) ?? [];
 }
 
-function submit(move) {
+function submit(move, analysis) {
   const next = playMove(game, move);
+  gameRecord.evaluations ??= gameRecord.moves.map(() => null);
+  gameRecord.evaluations.push(recordEvaluation(analysis, game.turn));
   gameMoves.push(move);
   gameRecord.moves.push(move.token);
   game = next;
+  liveEvaluationPly = null;
   gameRecord.result = recordResult(game);
   buildLiveOptions();
   persist();
@@ -205,6 +220,7 @@ function restore() {
       || !["fast", "standard", "deep"].includes(saved.config.level)) return;
     const loaded = replay(saved.record);
     gameRecord = saved.record;
+    if (gameRecord.evaluations !== undefined) gameRecord.evaluations = recordedEvaluations(gameRecord);
     if (!loaded.moves.length && !gameRecord.settings?.aiModel) {
       gameRecord.settings = { ...gameRecord.settings, aiModel: BROWSER_MODEL_ID };
     }
@@ -339,6 +355,7 @@ function render() {
   byId("replay-panel").hidden = !isReplay;
   if (isReplay) renderReplay();
   else renderPlay();
+  renderEvaluation(isReplay ? currentRecord : gameRecord, isReplay ? replayIndex : liveEvaluationPly, language);
   const position = isReplay ? replayData.positions[replayIndex] : game;
   byId("game-status").textContent = status(position, isReplay);
   byId("download").disabled = !(isReplay ? currentRecord.moves : gameRecord.moves).length;
@@ -389,7 +406,7 @@ function deferAi() {
         try {
           const move = parseMove(data.token);
           lastAi = data;
-          submit(move);
+          submit(move, data);
         } catch (error) {
           aiFailed(error.message);
         }
@@ -419,6 +436,7 @@ function setupGame() {
   };
   game = newGame();
   gameMoves = [];
+  liveEvaluationPly = null;
   const botMatch = config.mode === "ai";
   gameRecord = makeRecord({
     players: {
@@ -498,7 +516,7 @@ function buildReplayList() {
 
 function openLive() {
   loadRevision++;
-  const record = { ...gameRecord, moves: gameRecord.moves.slice() };
+  const record = { ...gameRecord, moves: gameRecord.moves.slice(), evaluations: gameRecord.evaluations?.slice() };
   loadRecord(record, record.moves.length);
 }
 

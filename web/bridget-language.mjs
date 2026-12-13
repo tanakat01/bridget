@@ -46,6 +46,15 @@ const messages = {
   fetchError: ["棋譜を取得できませんでした。", "Could not fetch the game record."],
   fileSize: ["棋譜ファイルが大きすぎます。", "The game record is too large."],
   importError: ["棋譜を読み込めませんでした。", "Could not open the game record."],
+  evalWaiting: ["AIが着手すると評価値が表示されます。", "Evaluations appear after an AI move."],
+  evalEmpty: ["評価値が記録されていません。", "This game has no recorded evaluations."],
+  evalMissing: ["{ply}手目 ・ 評価値なし", "Move {ply} · No evaluation"],
+  evalPoint: ["{ply}手目 ・ {score} ・ {source}（{depth}手読み）", "Move {ply} · {score} · {source} (depth {depth})"],
+  evalBook: ["定跡", "Opening book"],
+  evalSearch: ["探索", "Search"],
+  evalBlackWin: ["黒勝ちの評価", "Black win score"],
+  evalWhiteWin: ["白勝ちの評価", "White win score"],
+  evalStart: ["対局開始前", "Initial position"],
 };
 
 export function translate(language, key, values = {}) {

@@ -4,7 +4,7 @@ import {
 } from "./bridget-rules.mjs";
 import { proveWinInTwo } from "./bridget-solver.mjs";
 
-const WIN = 20_000;
+export const WIN = 20_000;
 export const ENGINE_VERSION = "0.2.0";
 export const FEATURE_NAMES = Object.freeze([
   "connection distance", "edge occupancy", "permanently secure cells", "coverage", "center", "L reserve",

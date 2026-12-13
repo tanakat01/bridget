@@ -5,9 +5,9 @@ import {
   BLACK, WHITE, CELL_BITS, PASS, applyLegalMove, bridges, canEverCover, canPlace, edgeCounts,
   legalMoves, newGame, parseMove, perft, playMove, positionKey, winningPath, winningPlacement,
 } from "./web/bridget-rules.mjs";
-import { chooseMove, features, fitWeights } from "./web/bridget-ai.mjs";
-import { BOOK_PLIES, BOOK_SCORE_GAP, OPENING_BOOK_ID, bookPositionKey, openingBookMove } from "./web/bridget-book.mjs";
-import { makeRecord, replay, runMatch } from "./web/bridget-records.mjs";
+import { WIN, chooseMove, features, fitWeights } from "./web/bridget-ai.mjs";
+import { BOOK_PLIES, BOOK_SCORE_GAP, OPENING_BOOK_ID, bookPositionKey, openingBookChoice } from "./web/bridget-book.mjs";
+import { makeRecord, recordEvaluation, recordedEvaluations, replay, runMatch } from "./web/bridget-records.mjs";
 import { proveWinInTwo, solve, verifyWinInTwo } from "./web/bridget-solver.mjs";
 import { solveDfpn } from "./web/bridget-dfpn.mjs";
 import { createProtocol } from "./web/bridget-protocol.mjs";
@@ -52,20 +52,46 @@ test("the bundled opening book branches across legal, closely scored placements"
     let game = initial;
     const tokens = [];
     for (let ply = 0; ply < BOOK_PLIES; ply++) {
-      const move = openingBookMove(book, game, seed);
-      assert.ok(move);
-      assert.equal(openingBookMove(book, game, seed), move);
+      const choice = openingBookChoice(book, game, seed);
+      assert.ok(choice);
+      const { move, score, depth } = choice;
+      assert.deepEqual(openingBookChoice(book, game, seed), choice);
+      assert.deepEqual([move.token, score], book.positions[bookPositionKey(game)].find(([token]) => token === move.token));
+      assert.equal(depth, book.evaluationDepth);
       game = playMove(game, move);
       tokens.push(move.token);
     }
-    assert.equal(openingBookMove(book, game, seed), null);
+    assert.equal(openingBookChoice(book, game, seed), null);
     lines.add(tokens.join(" "));
   }
   assert.ok(lines.size >= 4);
   const key = bookPositionKey(initial);
-  assert.equal(openingBookMove(book, initial, undefined), null);
-  assert.equal(openingBookMove(null, initial, 0), null);
-  assert.equal(openingBookMove({ positions: { [key]: [["pass", 0]] } }, initial, 0), null);
+  assert.equal(openingBookChoice(book, initial, undefined), null);
+  assert.equal(openingBookChoice(null, initial, 0), null);
+  assert.equal(openingBookChoice({ positions: { [key]: [["pass", 0]] } }, initial, 0), null);
+});
+
+test("game annotations use Black's perspective and preserve unscored moves", async () => {
+  const record = await gameFile("paper");
+  const book = recordEvaluation({ score: 19, depth: 4, backend: "opening-book" }, BLACK);
+  const search = recordEvaluation({ score: WIN, depth: 1, backend: "rust-wasm" }, WHITE);
+  const even = recordEvaluation({ score: 0, depth: 2, backend: "javascript" }, BLACK);
+  assert.deepEqual(book, { score: 19, depth: 4, source: "opening-book" });
+  assert.deepEqual(search, { score: -WIN, depth: 1, source: "search" });
+  assert.equal(even.score, 0);
+  assert.equal(recordEvaluation({ score: null, depth: 0, backend: "rust-wasm" }, WHITE), null);
+  assert.equal(recordEvaluation(undefined, BLACK), null);
+  assert.ok(recordedEvaluations(record).every((entry) => entry === null));
+
+  const entries = Array(record.moves.length).fill(null);
+  entries[0] = book;
+  entries[1] = search;
+  entries[2] = { score: "20", source: "search", depth: 4 };
+  entries[3] = even;
+  const loaded = JSON.parse(JSON.stringify({ ...record, evaluations: entries }));
+  assert.deepEqual(recordedEvaluations(loaded).slice(0, 5), [book, search, null, even, null]);
+  assert.deepEqual(replay(loaded).moves, replay(record).moves);
+  assert.ok(recordedEvaluations({ ...loaded, evaluations: [book] }).every((entry) => entry === null));
 });
 
 test("a piece can cover an opponent when every cube is supported", () => {

@@ -50,6 +50,20 @@
         <div class="legend"><span class="dot black"></span> <span data-en="Black">黒</span> <span class="dot white"></span> <span data-en="White">白</span> <span class="latest-key"></span> <span data-en="Last move">直前の手</span></div>
         <button type="button" id="download" class="quiet" data-en="Save game ↓">棋譜を保存 ↓</button>
       </div>
+
+      <section id="evaluation-panel" class="panel evaluation-panel" aria-labelledby="evaluation-title">
+        <h2 id="evaluation-title" data-en="AI evaluation by move">AIの手ごとの評価値</h2>
+        <p class="evaluation-empty hint"></p>
+        <div class="evaluation-data" hidden>
+          <p class="evaluation-key" data-en="Positive favors Black · Negative favors White · Outlined bars are book moves">プラスは黒有利、マイナスは白有利、枠付きは定跡</p>
+          <div class="evaluation-grid">
+            <div class="evaluation-scale" aria-hidden="true"><span class="evaluation-high"></span><span>0</span><span class="evaluation-low"></span></div>
+            <div class="evaluation-plot" role="group" aria-labelledby="evaluation-title"></div>
+            <div class="evaluation-moves" aria-hidden="true"><span class="evaluation-first"></span><span data-en="Move number">手数</span><span class="evaluation-last"></span></div>
+          </div>
+          <p class="evaluation-detail"></p>
+        </div>
+      </section>
     </section>
 
     <aside class="side" aria-label="対局の操作" data-en-label="Game controls">

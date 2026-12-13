@@ -12,7 +12,7 @@ export function bookPositionKey(game) {
   return Array.from(positionKey(game), (char) => char.charCodeAt(0).toString(16)).join("");
 }
 
-export function openingBookMove(book, game, seed) {
+export function openingBookChoice(book, game, seed) {
   if (game.outcome || game.ply >= BOOK_PLIES || !Number.isInteger(seed) || seed < 0 || seed > 0xffff_ffff) return null;
   const entries = book?.positions?.[bookPositionKey(game)];
   if (!Array.isArray(entries) || !entries.length || entries.length > BOOK_MOVE_LIMIT) return null;
@@ -26,11 +26,12 @@ export function openingBookMove(book, game, seed) {
   let roll = random() * weights.reduce((sum, weight) => sum + weight, 0);
   let index = 0;
   while (index < weights.length - 1 && roll >= weights[index]) roll -= weights[index++];
-  const move = parseMove(eligible[index][0]);
+  const [token, score] = eligible[index];
+  const move = parseMove(token);
   if (!move || move === PASS) return null;
   try {
     playMove(game, move);
-    return move;
+    return { move, score, depth: book.evaluationDepth };
   } catch {
     return null;
   }
