@@ -54,9 +54,40 @@ git push -u origin main
 
 ## 開発と実験 / Development and experiments
 
-新しく開始する対局では、検証済みモデル `improvement-20261211` を両方のAI席で使います。探索の「標準」では検証時の探索幅18を使い、ほかの設定ではそれぞれの探索幅を使います。使用モデルは棋譜の `settings.aiModel` に記録します。更新前に着手済みの対局を再開すると、従来のモデルで続けられます。
+新規対局のAIは評価モデル `tempo-20261213` を使います。「標準」の探索幅は18で、ほかの設定では各設定の探索幅を使います。棋譜の `settings.aiModel` にモデルIDを記録し、保存済み対局の再開時にはそのモデルを読み込みます。
 
-New games use the `improvement-20261211` evaluation model for both AI seats. Standard search has width 18, and the other levels use their configured widths. The record stores the model ID in `settings.aiModel`, so older games can resume with their original model.
+New games use the `tempo-20261213` evaluation model for both AI seats. Standard search has width 18, and the other levels use their configured widths. The record stores the model ID in `settings.aiModel`, so older games can resume with their original model.
+
+### 手番を考慮した評価関数 / Side-to-move evaluation
+
+Rust/WasmとJavaScriptの両方で、探索先の盤面特徴を葉の手番側から評価します。そこに手番の基本点と、配置済みピースの割合、手番側と相手側それぞれの架橋の近さに応じた補正を加えます。終局や即勝ちの判定には勝敗の値を使います。グラフには着手時の探索が返した値を保存します。
+
+旧モデルで同じ局面を4手と5手まで読み、評価差の半分を学習の目標値としました。局面による補正の特徴量には、保存棋譜を4手・5手進めた局面の平均を使いました。予備対局を踏まえ、同梱モデルでは局面に依存する係数を学習時の4分の1に抑えました。
+
+Both Rust/Wasm and JavaScript score search leaves from the perspective of the side to move. The evaluation adds a tempo term with a constant and interactions for the fraction of pieces placed and each side's proximity to a bridge. Terminal positions and immediate wins retain their outcome scores. The graph stores the score returned by the move search.
+
+The fit used half the old model's score difference between depths four and five as its target. The interaction inputs were averaged over the positions four and five plies later in each saved game. The bundled model scales the three interaction coefficients to one quarter of the fitted values, following preliminary matches.
+
+次の表は、学習に使わず、両モデルで所定の深さに達した非勝敗評価の局面での平均絶対差です。探索幅22で10手と11手の両方に到達した局面は、350万ノードの上限で12局面中1局面でした。
+
+The table reports mean absolute differences on held-out positions with completed, non-decisive scores at both depths for both models. At width 22, only one of twelve positions qualified for the depth 10–11 comparison under a 3.5 million node cap.
+
+| 深さ / Depths | 探索幅 / Width | 比較できた局面 / Matched positions | 旧モデル / Old | 新モデル / New |
+| --- | ---: | ---: | ---: | ---: |
+| 4・5 | 18 | 199 / 224 | 104.0 | 16.6 |
+| 6・7 | 22 | 55 / 72 | 100.6 | 23.9 |
+| 10・11 | 10 | 13 / 18 | 91.2 | 27.7 |
+
+別の序盤から先後を入れ替えて旧モデルと対局させると、引き分けを0.5点とした対局スコアは「標準」相当の448局で49.6%（ペア単位の95%区間は48.0〜51.1%）、「長い」相当の240局で48.3%（46.3〜50.0%）でした。探索幅とノード上限を両モデルで揃えました。
+
+In paired games from separate openings, with the same widths and node limits, the new model scored 49.6% in 448 games at Standard settings (paired 95% interval 48.0–51.1%) and 48.3% in 240 at Deep settings (46.3–50.0%), counting draws as half a point.
+
+```sh
+node research/tempo-study.mjs fit --archive research/runs/training-20261211/games \
+  --engine /path/to/baseline.wasm --out research/runs/tempo-fit --samples 224 --interaction-scale 0.25
+```
+
+表の手番モデルの計測には、次節の選択探索を導入する前のWasmを使いました。The tempo fit and table above used the Wasm build from before selective search.
 
 ### Rustエンジンの再ビルド / Rebuild the Rust engine
 
@@ -77,17 +108,37 @@ The build uses Node.js to generate the same move catalog as the browser. The Was
 
 Standard Wasm search uses up to 3,600 nodes and six plies, with a 1.6-second limit per move. Against the JavaScript engine using the same evaluation model and alternating colors from each opening, it scored 84 wins, one draw and 43 losses in 128 games. With draws worth half a point, the score was 66.0% with a paired 95% interval of 59.4–73.0%. A separate set of 128 games with a 140 ms limit yielded 92 wins and 36 losses. Timings depend on the device and the position.
 
+### Rust版の選択探索 / Selective search in Rust
+
+反復深化で、置換表に探索深さ、最善手、評価の確定値・下限・上限を保存します。置換表の手と、根から同じ手数の局面で枝刈りに成功したキラー手を優先します。後順位の静かな手は狭い評価窓で短く読み、上位候補を上回りそうなら所定の深さで読み直します。探索末端付近で合法手や架橋への応手が2手以下に絞られるときは、1経路につき1手まで延長します。
+
+ヌルムーブ枝刈りは、双方に十分な残り駒があり、相手に即座の架橋がない局面の狭い窓で試します。仮パスの探索で枝刈りできそうな場合、実際の合法手を短い深さで調べて再確認します。仮パス、再確認、通常探索は置換表で区別します。
+
+Iterative deepening retains depth, the best move and exact, lower or upper score bounds in a transposition table. It searches table moves and killer moves first. Late quiet moves receive a reduced search with a narrow window and are re-searched at full depth if they can improve the score. Near the horizon, a forced pass or at most two legal or bridge-defending replies can extend a line by one ply.
+
+The engine tries null-move pruning at narrow-window nodes when both players have sufficient reserves and the opponent has no immediate bridge. A promising probe requires confirmation at reduced depth using legal moves. The transposition table keeps null probes, verification and ordinary search separate. The verification is a pruning heuristic. [Verified Null-Move Pruning](https://arxiv.org/abs/0808.1125)
+
+同じ評価モデルで42局面を比較しました。両版が7手読みを完了して通常の評価値を返した15局面では、総ノード数が1,552,934から807,162に減りました。16,000ノードで比較できた15局面の平均完了深さは4.93手から5.47手に伸び、新版が8局面でより深く読みました。1秒の時間上限で比較できた13局面では、平均が6.38手から6.77手に伸びました。先後を入れ替えた対局での新版のスコアは標準相当の256局で55.5%、長い設定相当の192局で49.2%、1手120msの144局で53.1%でした。
+
+On a 42-position suite with the same evaluation model, both engines completed depth seven with ordinary scores on 15 positions. The total node count on those positions fell from 1,552,934 to 807,162. With a 16,000-node cap, average completed depth increased from 4.93 to 5.47 on 15 comparable positions, with eight reaching greater depth. At one second, average depth increased from 6.38 to 6.77 on 13 comparable positions. In color-swapped matches the new engine scored 55.5% in 256 games at Standard settings, 49.2% in 192 games at Deep settings, and 53.1% in 144 games with a 120 ms limit.
+
+```sh
+node research/benchmark-rust.mjs --only selective --baseline /path/to/baseline.wasm \
+  --rounds 1 --depth 7 --nodes 350000 --width 22
+```
+
 ### Wasmの性能計測 / Profile Wasm search
 
-ベンチマークの探索には、空盤、論文の棋譜、固定乱数種で生成した対局の計42局面を使います。「標準」の探索幅18、上限3,600ノード・6手読みで、時計を固定します。旧版も指定すると、着手、評価値、読みの深さ、探索ノード数および `perft` の結果が一致することを確認し、同一プロセスで交互に計測します。
+ベンチマークの探索には、空盤、論文の棋譜、固定乱数種で生成した対局の計42局面を使います。「標準」の探索幅18、上限3,600ノード・6手読みで、時計を固定します。同じ探索手順のビルドを高速化した場合は、着手、評価値、読みの深さ、探索ノード数および `perft` の結果の一致を確かめたうえで速度を計測できます。探索手順を変えたビルドの比較には、前節の `--only selective` を使います。
 
 AMD Ryzen Threadripper 2990WXの1コア上でNode.js 18を使った9回の計測では、中央値が `perft(1)` で119.7msから27.4ms、`perft(2)` で51.0msから13.9ms、固定ノード探索で3.45秒から0.61秒に短縮されました。変更前の探索では連結距離が約60%、合法手生成が約21%のCPUサンプルを占めました。
 
-The benchmark uses 42 fixed positions and a constant clock. With a baseline binary, it checks the returned moves, scores, depths, node counts, and `perft` results before timing both engines in alternating order. In nine runs on one AMD Ryzen Threadripper 2990WX core under Node.js 18, medians fell from 119.7 ms to 27.4 ms for `perft(1)`, from 51.0 ms to 13.9 ms for `perft(2)`, and from 3.45 s to 0.61 s for fixed-node search.
+The benchmark uses 42 fixed positions and a constant clock. For builds using the same search algorithm, it checks the returned moves, scores, depths, node counts and `perft` results before timing the engines in alternating order. Use `--only selective` to compare different search algorithms. In nine runs on one AMD Ryzen Threadripper 2990WX core under Node.js 18, medians fell from 119.7 ms to 27.4 ms for `perft(1)`, from 51.0 ms to 13.9 ms for `perft(2)`, and from 3.45 s to 0.61 s for fixed-node search.
 
 ```sh
 node research/benchmark-rust.mjs
-node research/benchmark-rust.mjs --baseline /tmp/bridget-before.wasm --rounds 9
+node research/benchmark-rust.mjs --engine /tmp/bridget-after-bitboards.wasm \
+  --baseline /tmp/bridget-before.wasm --rounds 9
 ```
 
 プロファイルには関数名を残したビルドを使用します。以下のコマンドは配布用Wasmを更新せず、Node.jsのCPUサンプリング結果を `/tmp` に出力します。
@@ -103,11 +154,11 @@ node --cpu-prof --cpu-prof-dir=/tmp research/benchmark-rust.mjs --only search \
 
 ### AI対AIの定跡 / AI opening book
 
-新規のAI対AIでは、最初の4手を `web/books/opening-v1.json` から選びます。4手読みの評価が最上位候補から6点以内の手を最大4つ収録し、評価が高い手ほど選ばれやすくしています。配布版には21局面があり、初手は回転・反転が一致するものをまとめて4候補、最初の4手の進行は9通りです。棋譜に保存する乱数種 `seed` と `settings.openingBook` を使い、再開時も同じ条件で定跡手を選びます。5手目から、または定跡を使えない局面では、選択した探索の長さで通常のAIが着手します。
+新規のAI対AIでは、最初の4手に `web/books/opening-tempo-v1.json` を使います。4手読みの評価が最上位候補から6点以内の手を最大4つ収録し、評価が高い手ほど選ばれやすくしています。配布版には21局面があり、初手は回転・反転が一致するものをまとめて4候補、最初の4手の進行は11通りです。棋譜に保存する乱数種 `seed` と `settings.openingBook` を使い、再開時も同じ条件で定跡手を選びます。5手目から、または定跡を使えない局面では、選択した探索の長さで通常のAIが着手します。「特に長い」では定跡候補を優先して探索します。
 
 ビルド済みのWasmと同梱の評価モデルから定跡を再生成できます。空盤では対称性を除いた全候補を読み、それ以降は通常探索の選択手と静的評価の上位候補を合わせて最大48手を読みます。
 
-For the first four plies of new AI vs AI games, the app samples up to four book moves per position whose four-ply scores are within six points of the top candidate. Better-scoring moves get more weight. The bundled book spans 21 positions, with four distinct first moves up to rotation and reflection and nine possible four-ply lines. The record stores the random seed and book ID. Rebuild the book from the bundled Wasm and evaluation model with the command below.
+For the first four plies of new AI vs AI games, the app samples up to four book moves per position whose four-ply scores are within six points of the top candidate. Better-scoring moves get more weight. The bundled book spans 21 positions, with four distinct first moves up to rotation and reflection and eleven possible four-ply lines. The record stores the random seed and book ID. Very Deep search uses the book move as its first candidate to search. Rebuild the book from the bundled Wasm and evaluation model with the command below.
 
 ```sh
 node research/build-book.mjs

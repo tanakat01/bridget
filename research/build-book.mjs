@@ -35,7 +35,7 @@ function candidates(game) {
   }
   const ranked = Array.from(unique.values(), (entry) => ({
     ...entry,
-    estimate: entry.child.outcome ? Infinity : -evaluate(entry.child, evaluation.weights),
+    estimate: entry.child.outcome ? Infinity : -evaluate(entry.child, evaluation.weights, evaluation.tempoWeights),
   }));
   ranked.sort((a, b) => Number(b.move === principal) - Number(a.move === principal)
     || b.estimate - a.estimate || a.move.id - b.move.id);

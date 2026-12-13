@@ -82,6 +82,24 @@ pub(crate) struct PositionKey {
     pub(crate) turn: usize,
 }
 
+impl PositionKey {
+    pub(crate) fn table_hash(self) -> u64 {
+        let [floor, middle, high] = self.layers;
+        let [black, white] = self.visible;
+        let stock = u64::from_le_bytes(self.stock).wrapping_mul(0x9e37_79b9_7f4a_7c15);
+        let hash = floor
+            ^ middle.rotate_left(13)
+            ^ high.rotate_left(29)
+            ^ black.rotate_left(41)
+            ^ white.rotate_left(53)
+            ^ stock
+            ^ (self.turn as u64).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+        let hash = (hash ^ (hash >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+        let hash = (hash ^ (hash >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+        hash ^ (hash >> 31)
+    }
+}
+
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct State {
     pub(crate) board: PositionKey,
@@ -146,6 +164,32 @@ impl State {
             .map(|visible| (visible & BORDER).count_ones())
     }
 
+    pub(crate) fn symmetry_key(&self) -> ([u64; 5], [u8; 8]) {
+        let [floor, middle, high] = self.board.layers;
+        let [black, white] = self.board.visible;
+        let planes = [floor, middle, high, black, white];
+        let mut key = planes;
+        for symmetry in 1..8 {
+            let transformed = planes.map(|plane| {
+                cells(plane).fold(0, |mask, cell| {
+                    let (mut x, mut y) = (cell % 8, cell / 8);
+                    if symmetry & 4 != 0 {
+                        (x, y) = (y, x);
+                    }
+                    if symmetry & 1 != 0 {
+                        x = 7 - x;
+                    }
+                    if symmetry & 2 != 0 {
+                        y = 7 - y;
+                    }
+                    mask | (1 << (8 * y + x))
+                })
+            });
+            key = key.min(transformed);
+        }
+        (key, self.board.stock)
+    }
+
     pub(crate) fn exact_heights(&self) -> [u64; 3] {
         let [floor, middle, high] = self.board.layers;
         [!floor, floor & !middle, middle & !high]
@@ -173,7 +217,7 @@ impl State {
         moves
     }
 
-    fn can_place(&self, catalog: &Catalog, color: usize) -> bool {
+    pub(crate) fn can_place(&self, catalog: &Catalog, color: usize) -> bool {
         let heights = self.exact_heights();
         self.board.stock[color * 4..]
             .iter()
@@ -229,10 +273,20 @@ impl State {
     }
 
     pub(crate) fn can_win(&self, catalog: &Catalog) -> bool {
-        missing_lines_for_bridge(self.board.visible[self.board.turn]).is_some()
+        self.can_span_missing_lines()
             && self
                 .winning_move(catalog, &self.legal_moves(catalog))
                 .is_some()
+    }
+
+    pub(crate) fn can_span_missing_lines(&self) -> bool {
+        missing_lines_for_bridge(self.board.visible[self.board.turn]).is_some()
+    }
+
+    pub(crate) fn switch_turn(&self) -> Self {
+        let mut other = *self;
+        other.board.turn ^= 1;
+        other
     }
 
     pub(crate) fn winning_moves<'a>(

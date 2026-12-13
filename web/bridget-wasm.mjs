@@ -4,6 +4,7 @@ import { moveFromId, playMove } from "./bridget-rules.mjs";
 const CELLS = 64;
 const INPUT_BYTES = CELLS + 8 + 2;
 const MAX_NODES = 0xffff_ffff;
+const SEARCH_STATISTICS = ["tableCutoffs", "killerCutoffs", "nullCutoffs", "extensions", "reductions", "researches"];
 
 export const WASM_SEARCH_LIMITS = Object.freeze({
   fast: Object.freeze({ nodes: 600, depth: 4 }),
@@ -37,18 +38,39 @@ export async function createWasmEngine(bytes, now = () => globalThis.performance
   return {
     chooseMove(game, {
       nodes = 450, movetime = Infinity, width = 14, depth = 5, weights = DEFAULT_WEIGHTS,
-      searchToDeadline = false, preferredMove,
+      searchToDeadline = false, preferredMove, book = false, tempoWeights, statistics = false,
     } = {}) {
       if (game.outcome) return { move: null, nodes: 0, depth: 0 };
       setPosition(game);
-      const id = searchToDeadline
-        ? wasm.bridget_search_timed(movetime, width, preferredMove?.id ?? -1, ...weights)
-        : wasm.bridget_search(Math.min(nodes, MAX_NODES), movetime, width, depth, ...weights);
+      const limit = Math.min(nodes, MAX_NODES);
+      const preferred = preferredMove?.id ?? -1;
+      let id;
+      if (tempoWeights) {
+        const search = wasm.bridget_search_with_tempo;
+        if (!search) throw new Error("BRIDGET Wasm engine does not support the tempo evaluation");
+        const mode = book ? 2 : searchToDeadline ? 1 : 0;
+        id = search(limit, movetime, width, depth, preferred, mode, ...weights, ...tempoWeights);
+      } else if (book || searchToDeadline) {
+        const search = book ? wasm.bridget_search_book : wasm.bridget_search_timed;
+        id = search(movetime, width, preferred, ...weights);
+      } else {
+        id = wasm.bridget_search(limit, movetime, width, depth, ...weights);
+      }
       const move = moveFromId(id);
       if (!move) throw new Error("Wasm engine returned no legal move");
       playMove(game, move);
       const score = wasm.bridget_score?.();
-      return { move, nodes: wasm.bridget_nodes() >>> 0, depth: wasm.bridget_depth(), score: Number.isFinite(score) ? score : null };
+      const result = { move, nodes: wasm.bridget_nodes() >>> 0, depth: wasm.bridget_depth(), score: Number.isFinite(score) ? score : null };
+      if (statistics && wasm.bridget_search_stat) {
+        result.statistics = Object.fromEntries(SEARCH_STATISTICS.map((name, index) => [name, wasm.bridget_search_stat(index) >>> 0]));
+      }
+      if (book) {
+        result.lines = [];
+        for (let index = 0, id; (id = wasm.bridget_book_move(index)) >= 0; index++) {
+          result.lines.push({ move: moveFromId(id), score: wasm.bridget_book_score(index) });
+        }
+      }
+      return result;
     },
     perft(game, depth) {
       setPosition(game);

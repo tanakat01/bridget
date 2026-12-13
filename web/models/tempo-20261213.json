@@ -1,0 +1,36 @@
+{
+  "format": "bridget-search-model",
+  "version": 1,
+  "features": [
+    "connection distance",
+    "edge occupancy",
+    "permanently secure cells",
+    "coverage",
+    "center",
+    "L reserve"
+  ],
+  "search": {
+    "width": 18,
+    "routeBias": 0,
+    "weights": [
+      29.7260295483401,
+      0.6737190680660057,
+      15.86314931014877,
+      -2.447941914428159,
+      -1.8655698216854246,
+      12.901293881805623
+    ],
+    "tempoWeights": [
+      52.2,
+      -0.401,
+      -0.686,
+      0.337
+    ]
+  },
+  "tempoFeatures": [
+    "side to move",
+    "side to move × game phase",
+    "side to move × own bridge proximity",
+    "side to move × opponent bridge proximity"
+  ]
+}

@@ -1,16 +1,24 @@
-use std::{cmp::Ordering, collections::HashMap};
+use std::{cmp::Ordering, collections::HashSet};
 
 use crate::board::{
     bridges, cells, neighbors, Catalog, MoveId, Outcome, PositionKey, State, AXES, CELLS, PASS,
 };
 
 const WIN: f64 = 20_000.0;
-const TIMED_MOVE_CACHE_LIMIT: usize = 262_144;
+const TABLE_LIMIT: u32 = 1 << 17;
+const MAX_PLIES: usize = 64;
+pub(crate) const BOOK_LINES: usize = 4;
 
 #[derive(Clone, Copy)]
 pub(crate) enum Limits {
-    Bounded { nodes: u32, depth: u32 },
-    Timed { preferred: Option<MoveId> },
+    Bounded {
+        nodes: u32,
+        depth: u32,
+    },
+    Timed {
+        preferred: Option<MoveId>,
+        book: bool,
+    },
 }
 
 pub(crate) struct Options {
@@ -18,6 +26,17 @@ pub(crate) struct Options {
     pub(crate) millis: f64,
     pub(crate) width: usize,
     pub(crate) weights: [f64; 6],
+    pub(crate) tempo: Option<[f64; 4]>,
+}
+
+#[derive(Clone, Copy, Default)]
+pub(crate) struct Statistics {
+    pub(crate) table_cutoffs: u32,
+    pub(crate) killer_cutoffs: u32,
+    pub(crate) null_cutoffs: u32,
+    pub(crate) extensions: u32,
+    pub(crate) reductions: u32,
+    pub(crate) researches: u32,
 }
 
 #[derive(Clone, Copy, Default)]
@@ -26,6 +45,8 @@ pub(crate) struct Result {
     pub(crate) nodes: u32,
     pub(crate) depth: u32,
     pub(crate) score: Option<f64>,
+    pub(crate) lines: [Option<(MoveId, f64)>; BOOK_LINES],
+    pub(crate) statistics: Statistics,
 }
 
 fn center(cell: usize) -> usize {
@@ -95,7 +116,7 @@ fn connection_cost(game: &State, color: usize) -> u16 {
     crossing_cost(costs, west, east, vertical) as u16
 }
 
-fn evaluate(game: &State, catalog: &Catalog, weights: [f64; 6]) -> f64 {
+fn evaluate(game: &State, catalog: &Catalog, weights: [f64; 6], tempo: Option<[f64; 4]>) -> f64 {
     let remaining: u8 = game.board.stock.iter().sum();
     let placed = f64::from(28 - remaining);
     let [black, white] = game.edges();
@@ -113,8 +134,10 @@ fn evaluate(game: &State, catalog: &Catalog, weights: [f64; 6]) -> f64 {
             .sum::<u32>()
     });
     let [black_area, white_area] = game.board.visible.map(u64::count_ones);
+    let white_distance = f64::from(connection_cost(game, 1));
+    let black_distance = f64::from(connection_cost(game, 0));
     let features = [
-        f64::from(connection_cost(game, 1)) - f64::from(connection_cost(game, 0)),
+        white_distance - black_distance,
         (f64::from(black) - f64::from(white)) * (1.0 + placed / 12.0),
         f64::from(black_secure) - f64::from(white_secure),
         f64::from(black_area) - f64::from(white_area),
@@ -126,12 +149,16 @@ fn evaluate(game: &State, catalog: &Catalog, weights: [f64; 6]) -> f64 {
         .zip(weights)
         .map(|(value, weight)| value * weight)
         .sum::<f64>();
-    let score = score.clamp(-WIN / 2.0, WIN / 2.0);
-    if game.board.turn == 0 {
-        score
-    } else {
-        -score
+    let mut score = if game.board.turn == 0 { score } else { -score };
+    if let Some([constant, phase, own_proximity, opponent_proximity]) = tempo {
+        let distances = [black_distance, white_distance];
+        let proximity = |color: usize| (8.0_f64 - distances[color]).max(0.0) / 8.0;
+        score += constant;
+        score += phase * (placed / 28.0);
+        score += own_proximity * proximity(game.board.turn);
+        score += opponent_proximity * proximity(game.board.turn ^ 1);
     }
+    score.clamp(-WIN / 2.0, WIN / 2.0)
 }
 
 fn terminal_score(game: &State) -> Option<f64> {
@@ -169,8 +196,10 @@ fn defenses(game: &State, catalog: &Catalog, mut moves: Vec<MoveId>) -> Vec<Move
     if game.ply < 3 {
         return moves;
     }
-    let mut enemy = *game;
-    enemy.board.turn ^= 1;
+    let enemy = game.switch_turn();
+    if !enemy.can_span_missing_lines() {
+        return moves;
+    }
     let visible = enemy.board.visible[enemy.board.turn];
     let mut attacks = Vec::new();
     let enemy_moves = enemy.legal_moves(catalog);
@@ -205,6 +234,105 @@ fn descending(a: f64, b: f64) -> Ordering {
     b.partial_cmp(&a).unwrap_or(Ordering::Equal)
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Bound {
+    Exact,
+    Lower,
+    Upper,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum SearchKind {
+    Main,
+    Verify,
+    NullProbe,
+}
+
+#[derive(Clone, Copy)]
+struct Horizon {
+    depth: u32,
+    ply: usize,
+    extend: bool,
+    kind: SearchKind,
+}
+
+impl Horizon {
+    fn child(self, depth: u32) -> Self {
+        Self {
+            depth,
+            ply: self.ply + 1,
+            ..self
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+struct Entry {
+    key: PositionKey,
+    kind: SearchKind,
+    extend: bool,
+    depth: u32,
+    generation: u32,
+    best: MoveId,
+    score: f64,
+    bound: Bound,
+}
+
+impl Entry {
+    fn cutoff(self, horizon: Horizon, alpha: f64, beta: f64) -> Option<f64> {
+        let deep_enough =
+            self.depth == horizon.depth || (self.depth > horizon.depth && self.score.abs() < WIN);
+        (deep_enough
+            && match self.bound {
+                Bound::Exact => true,
+                Bound::Lower => self.score >= beta,
+                Bound::Upper => self.score <= alpha,
+            })
+        .then_some(self.score)
+    }
+}
+
+struct Table {
+    slots: Vec<Option<Entry>>,
+}
+
+impl Table {
+    fn new(nodes: u32) -> Self {
+        let size = nodes.clamp(128, TABLE_LIMIT).next_power_of_two() as usize;
+        Self {
+            slots: vec![None; size],
+        }
+    }
+
+    fn index(&self, key: PositionKey, kind: SearchKind, extend: bool) -> usize {
+        let context = (2 * kind as u64 + u64::from(extend)).wrapping_mul(0x9e37_79b9_7f4a_7c15);
+        ((key.table_hash() ^ context) as usize) & (self.slots.len() - 1)
+    }
+
+    fn get(&self, key: PositionKey, horizon: Horizon) -> Option<Entry> {
+        self.slots[self.index(key, horizon.kind, horizon.extend)].filter(|entry| {
+            entry.key == key && entry.kind == horizon.kind && entry.extend == horizon.extend
+        })
+    }
+
+    fn store(&mut self, entry: Entry) {
+        let index = self.index(entry.key, entry.kind, entry.extend);
+        let replace = self.slots[index].is_none_or(|old| {
+            let same = old.key == entry.key && old.kind == entry.kind && old.extend == entry.extend;
+            if same {
+                entry.depth > old.depth
+                    || (entry.depth == old.depth
+                        && (entry.bound == Bound::Exact || old.bound != Bound::Exact))
+            } else {
+                entry.generation > old.generation || entry.depth + 2 >= old.depth
+            }
+        });
+        if replace {
+            self.slots[index] = Some(entry);
+        }
+    }
+}
+
 struct Search<'a, F> {
     catalog: &'a Catalog,
     options: Options,
@@ -212,7 +340,11 @@ struct Search<'a, F> {
     deadline: f64,
     node_limit: u32,
     nodes: u32,
-    previous: HashMap<PositionKey, MoveId>,
+    table: Table,
+    evaluations: Vec<Option<(PositionKey, f64)>>,
+    generation: u32,
+    killers: [[Option<MoveId>; 2]; MAX_PLIES],
+    statistics: Statistics,
 }
 
 impl<F: Fn() -> f64> Search<'_, F> {
@@ -220,8 +352,20 @@ impl<F: Fn() -> f64> Search<'_, F> {
         self.nodes >= self.node_limit || (self.now)() >= self.deadline
     }
 
+    fn static_score(&mut self, game: &State) -> f64 {
+        let index = game.board.table_hash() as usize & (self.evaluations.len() - 1);
+        if let Some((key, score)) = self.evaluations[index] {
+            if key == game.board {
+                return score;
+            }
+        }
+        let score = evaluate(game, self.catalog, self.options.weights, self.options.tempo);
+        self.evaluations[index] = Some((game.board, score));
+        score
+    }
+
     fn rank(
-        &self,
+        &mut self,
         game: &State,
         moves: &[MoveId],
         width: usize,
@@ -272,18 +416,21 @@ impl<F: Fn() -> f64> Search<'_, F> {
             .into_iter()
             .map(|(id, _)| {
                 let child = game.play(self.catalog, id);
-                let score = -terminal_score(&child)
-                    .unwrap_or_else(|| evaluate(&child, self.catalog, self.options.weights));
+                let score = -terminal_score(&child).unwrap_or_else(|| self.static_score(&child));
                 Candidate { id, child, score }
             })
             .collect();
-        candidates.sort_unstable_by(|a, b| {
+        let compare = |a: &Candidate, b: &Candidate| {
             (Some(b.id) == preferred)
                 .cmp(&(Some(a.id) == preferred))
                 .then(descending(a.score, b.score))
                 .then(a.id.cmp(&b.id))
-        });
-        candidates.truncate(width);
+        };
+        if candidates.len() > width {
+            candidates.select_nth_unstable_by(width, compare);
+            candidates.truncate(width);
+        }
+        candidates.sort_unstable_by(compare);
         candidates
     }
 
@@ -327,7 +474,81 @@ impl<F: Fn() -> f64> Search<'_, F> {
         None
     }
 
-    fn negamax(&mut self, game: &State, remaining: u32, mut alpha: f64, beta: f64) -> Option<f64> {
+    fn save(&mut self, game: &State, horizon: Horizon, best: MoveId, score: f64, bound: Bound) {
+        self.table.store(Entry {
+            key: game.board,
+            kind: horizon.kind,
+            extend: horizon.extend,
+            depth: horizon.depth,
+            generation: self.generation,
+            best,
+            score,
+            bound,
+        });
+    }
+
+    fn quiet(&self, game: &State, id: MoveId) -> bool {
+        id != PASS && self.catalog.get(id).mask & game.board.visible[game.board.turn ^ 1] == 0
+    }
+
+    fn remember_killer(&mut self, ply: usize, id: MoveId) {
+        let killers = &mut self.killers[ply];
+        if killers[0] != Some(id) {
+            *killers = [Some(id), killers[0]];
+        }
+    }
+
+    fn verified_null_cutoff(
+        &mut self,
+        game: &State,
+        horizon: Horizon,
+        beta: f64,
+        move_count: usize,
+    ) -> Option<bool> {
+        if move_count < 24 || beta.abs() >= WIN / 2.0 {
+            return Some(false);
+        }
+        let [black, white] = [
+            game.board.stock[..4].iter().sum::<u8>(),
+            game.board.stock[4..].iter().sum(),
+        ];
+        if black.min(white) < 5 || self.static_score(game) < beta + 45.0 {
+            return Some(false);
+        }
+        // This is a synthetic position. The board and stocks stay the same even when
+        // a real pass here would be illegal. A legal move must confirm the cutoff.
+        let opponent = game.switch_turn();
+        if opponent.can_win(self.catalog) || !opponent.can_place(self.catalog, opponent.board.turn)
+        {
+            return Some(false);
+        }
+        let probe = Horizon {
+            kind: SearchKind::NullProbe,
+            ..horizon.child(horizon.depth - 3)
+        };
+        let floor = beta.next_down();
+        if -self.negamax(&opponent, probe, -beta, -floor)? < beta {
+            return Some(false);
+        }
+        let verify = Horizon {
+            depth: horizon.depth - 2,
+            kind: SearchKind::Verify,
+            ..horizon
+        };
+        let confirmed = self.negamax(game, verify, floor, beta)? >= beta;
+        if confirmed {
+            self.statistics.null_cutoffs += 1;
+        }
+        Some(confirmed)
+    }
+
+    fn negamax(
+        &mut self,
+        game: &State,
+        horizon: Horizon,
+        mut alpha: f64,
+        beta: f64,
+    ) -> Option<f64> {
         if self.exhausted() {
             return None;
         }
@@ -335,40 +556,131 @@ impl<F: Fn() -> f64> Search<'_, F> {
         if let Some(score) = terminal_score(game) {
             return Some(score);
         }
-        if remaining == 0 {
+        if horizon.depth == 0 {
             return Some(if game.can_win(self.catalog) {
                 WIN
             } else {
-                evaluate(game, self.catalog, self.options.weights)
+                self.static_score(game)
             });
         }
-        let moves = game.legal_moves(self.catalog);
+        let entry = self.table.get(game.board, horizon);
+        if let Some(score) = entry.and_then(|entry| entry.cutoff(horizon, alpha, beta)) {
+            self.statistics.table_cutoffs += 1;
+            return Some(score);
+        }
+        let mut moves = game.legal_moves(self.catalog);
         if game.winning_move(self.catalog, &moves).is_some() {
             return Some(WIN);
         }
-        let previous = self.previous.get(&game.board).copied();
+        let narrow = beta <= alpha.next_up();
+        let selective = horizon.kind == SearchKind::Main;
+        if selective
+            && narrow
+            && horizon.depth >= 5
+            && self.verified_null_cutoff(game, horizon, beta, moves.len())?
+        {
+            return Some(beta);
+        }
+
+        let mut child = horizon.child(horizon.depth - 1);
+        if horizon.extend && horizon.depth <= 2 {
+            // At the frontier, consider every legal reply before declaring a bridge
+            // threat decisive. A forcing reply or legal pass gains at most one ply.
+            if moves.len() > 1 {
+                moves = defenses(game, self.catalog, moves);
+                if moves.is_empty() {
+                    return Some(-WIN);
+                }
+            }
+            if moves.len() <= 2 {
+                child.depth += 1;
+                child.extend = false;
+                self.statistics.extensions += 1;
+            }
+        }
+
+        let preferred = entry.map(|entry| entry.best);
+        let killers = if selective {
+            self.killers[horizon.ply]
+        } else {
+            [None; 2]
+        };
         let width = self.options.width.div_ceil(2).max(4);
-        let candidates = self.rank(game, &moves, width, previous);
+        let mut candidates = self.rank(game, &moves, width, None);
+        let priority = |id| {
+            if Some(id) == preferred {
+                3
+            } else if Some(id) == killers[0] {
+                2
+            } else {
+                u8::from(Some(id) == killers[1])
+            }
+        };
+        for hint in [killers[1], killers[0], preferred].into_iter().flatten() {
+            if let Some(index) = candidates.iter().position(|entry| entry.id == hint) {
+                candidates[..=index].rotate_right(1);
+            }
+        }
+        let original_alpha = alpha;
         let mut best = f64::NEG_INFINITY;
         let mut best_move = candidates[0].id;
-        for entry in &candidates {
-            let value = -self.negamax(&entry.child, remaining - 1, -beta, -alpha)?;
+        for (index, entry) in candidates.iter().enumerate() {
+            let mut value;
+            if index == 0 || !alpha.is_finite() {
+                value = -self.negamax(&entry.child, child, -beta, -alpha)?;
+            } else {
+                let ceiling = alpha.next_up().min(beta);
+                let reduce = selective
+                    && child.depth >= 3
+                    && index >= if narrow { 3 } else { 5 }
+                    && priority(entry.id) == 0
+                    && alpha.abs() < WIN / 2.0
+                    && best > -WIN
+                    && self.quiet(game, entry.id)
+                    && !entry.child.switch_turn().can_win(self.catalog);
+                if reduce {
+                    self.statistics.reductions += 1;
+                    let reduced = Horizon {
+                        depth: child.depth - 1,
+                        ..child
+                    };
+                    value = -self.negamax(&entry.child, reduced, -ceiling, -alpha)?;
+                    if value <= alpha && value.abs() < WIN {
+                        // The reduced score only decides whether to re-search. It
+                        // must not become a principal variation or a win/loss score.
+                        continue;
+                    }
+                    self.statistics.researches += 1;
+                }
+                value = -self.negamax(&entry.child, child, -ceiling, -alpha)?;
+                if value > alpha && value < beta && ceiling < beta {
+                    value = -self.negamax(&entry.child, child, -beta, -alpha)?;
+                }
+            }
             if value > best {
                 best = value;
                 best_move = entry.id;
             }
             alpha = alpha.max(value);
             if alpha >= beta {
+                if selective && self.quiet(game, entry.id) {
+                    self.statistics.killer_cutoffs += u32::from(killers.contains(&Some(entry.id)));
+                    self.remember_killer(horizon.ply, entry.id);
+                }
                 break;
             }
         }
-        if remaining == 1 && best == -WIN && beta > -WIN && candidates.len() < moves.len() {
+        if child.depth == 0 && best == -WIN && beta > -WIN && candidates.len() < moves.len() {
             for id in moves {
                 if candidates.iter().any(|entry| entry.id == id) {
                     continue;
                 }
-                let child = game.play(self.catalog, id);
-                let value = -self.negamax(&child, 0, -beta, -alpha)?;
+                let value = -self.negamax(
+                    &game.play(self.catalog, id),
+                    horizon.child(0),
+                    -beta,
+                    -alpha,
+                )?;
                 if value > best {
                     best = value;
                     best_move = id;
@@ -376,12 +688,14 @@ impl<F: Fn() -> f64> Search<'_, F> {
                 }
             }
         }
-        if !matches!(self.options.limits, Limits::Timed { .. })
-            || self.previous.len() < TIMED_MOVE_CACHE_LIMIT
-            || previous.is_some()
-        {
-            self.previous.insert(game.board, best_move);
-        }
+        let bound = if best >= beta {
+            Bound::Lower
+        } else if best <= original_alpha {
+            Bound::Upper
+        } else {
+            Bound::Exact
+        };
+        self.save(game, horizon, best_move, best, bound);
         Some(best)
     }
 }
@@ -394,12 +708,12 @@ pub(crate) fn choose(
 ) -> Result {
     let deadline = now() + options.millis;
     let timed = matches!(options.limits, Limits::Timed { .. });
-    let (node_limit, max_depth, preferred) = match options.limits {
-        Limits::Bounded { nodes, depth } => (nodes, depth, None),
-        Limits::Timed { preferred } => {
+    let (node_limit, max_depth, preferred, book) = match options.limits {
+        Limits::Bounded { nodes, depth } => (nodes, depth, None, false),
+        Limits::Timed { preferred, book } => {
             // Each pair of turns must place at least one piece before the game ends.
             let remaining: u32 = game.board.stock.iter().map(|&count| u32::from(count)).sum();
-            (u32::MAX, 2 * remaining, preferred)
+            (u32::MAX, 2 * remaining, preferred, book)
         }
     };
     let mut search = Search {
@@ -409,7 +723,14 @@ pub(crate) fn choose(
         deadline,
         node_limit,
         nodes: 0,
-        previous: HashMap::new(),
+        table: Table::new(node_limit),
+        evaluations: vec![
+            None;
+            node_limit.clamp(128, TABLE_LIMIT / 2).next_power_of_two() as usize
+        ],
+        generation: 0,
+        killers: [[None; 2]; MAX_PLIES],
+        statistics: Statistics::default(),
     };
     let moves = game.legal_moves(catalog);
     if moves.len() <= 1 {
@@ -424,6 +745,7 @@ pub(crate) fn choose(
             nodes: 1,
             depth: 1,
             score: Some(WIN),
+            ..Result::default()
         };
     }
     if node_limit >= 1500 && game.ply >= 8 && connection_cost(game, game.board.turn) <= 4 {
@@ -433,6 +755,7 @@ pub(crate) fn choose(
                 nodes: search.nodes,
                 depth: 3,
                 score: Some(WIN),
+                ..Result::default()
             };
         }
     }
@@ -444,16 +767,30 @@ pub(crate) fn choose(
             nodes: search.nodes,
             depth: 2,
             score: Some(-WIN),
+            ..Result::default()
         };
     }
-    let mut root = search.rank(game, &moves, search.options.width, preferred);
+    let width = search.options.width;
+    let mut root = search.rank(
+        game,
+        &moves,
+        if book { width * 3 } else { width },
+        preferred,
+    );
+    if book {
+        let mut seen = HashSet::new();
+        root.retain(|entry| seen.insert(entry.child.symmetry_key()));
+        root.truncate(width);
+    }
     let mut principal = root[0].id;
     let mut score = None;
     let mut completed_depth = 0;
+    let mut completed_lines = [None; BOOK_LINES];
     for horizon in 1..=max_depth {
         if search.exhausted() {
             break;
         }
+        search.generation = horizon;
         let previous = root
             .iter()
             .position(|candidate| candidate.id == principal)
@@ -462,15 +799,48 @@ pub(crate) fn choose(
         let mut best = f64::NEG_INFINITY;
         let mut candidate = principal;
         let mut completed = true;
+        let mut lines: Vec<(MoveId, f64)> = Vec::new();
         for entry in &root {
-            let Some(reply) = search.negamax(&entry.child, horizon - 1, f64::NEG_INFINITY, -best)
-            else {
+            let cutoff = if book {
+                lines
+                    .get(BOOK_LINES - 1)
+                    .map_or(f64::NEG_INFINITY, |line| line.1)
+            } else {
+                best
+            };
+            let child = Horizon {
+                depth: horizon - 1,
+                ply: 1,
+                extend: true,
+                kind: SearchKind::Main,
+            };
+            let result = if book || !cutoff.is_finite() {
+                search.negamax(&entry.child, child, f64::NEG_INFINITY, -cutoff)
+            } else {
+                let probe = search.negamax(&entry.child, child, -cutoff.next_up(), -cutoff);
+                match probe {
+                    Some(value) if -value > cutoff => {
+                        search.negamax(&entry.child, child, f64::NEG_INFINITY, -cutoff)
+                    }
+                    _ => probe,
+                }
+            };
+            let Some(reply) = result else {
                 completed = false;
                 break;
             };
             if -reply > best {
                 best = -reply;
                 candidate = entry.id;
+            }
+            // A fail-low only supplies an upper bound. Every retained line exceeded the cutoff.
+            if book && -reply > cutoff {
+                let index = lines.partition_point(|line| line.1 >= -reply);
+                lines.insert(index, (entry.id, -reply));
+                lines.truncate(BOOK_LINES);
+            }
+            if !timed && best == WIN {
+                break;
             }
         }
         if !completed {
@@ -483,6 +853,9 @@ pub(crate) fn choose(
         principal = candidate;
         score = Some(best);
         completed_depth = horizon;
+        if book {
+            completed_lines = std::array::from_fn(|i| lines.get(i).copied());
+        }
         // A win score from the width-limited search is provisional at greater depths.
         if !timed && best.abs() == WIN {
             break;
@@ -501,6 +874,7 @@ pub(crate) fn choose(
             if child.outcome.is_some() || !child.can_win(catalog) {
                 principal = id;
                 score = terminal_score(&child).map(|value| -value);
+                completed_lines = [None; BOOK_LINES];
                 break;
             }
         }
@@ -510,6 +884,8 @@ pub(crate) fn choose(
         nodes: search.nodes,
         depth: completed_depth,
         score,
+        lines: completed_lines,
+        statistics: search.statistics,
     }
 }
 
@@ -517,6 +893,98 @@ pub(crate) fn choose(
 mod tests {
     use super::*;
     use crate::board::INPUT_BYTES;
+
+    #[test]
+    fn table_checks_bounds_depth_collisions_and_search_context() {
+        let catalog = Catalog::new();
+        let mut bytes = [0; INPUT_BYTES];
+        bytes[CELLS..CELLS + 8].copy_from_slice(&[4, 4, 4, 2, 4, 4, 4, 2]);
+        let game = State::from_bytes(&bytes, &catalog).unwrap();
+        let horizon = Horizon {
+            depth: 4,
+            ply: 2,
+            kind: SearchKind::Main,
+            extend: true,
+        };
+        let entry = Entry {
+            key: game.board,
+            kind: horizon.kind,
+            extend: true,
+            depth: 5,
+            generation: 5,
+            best: game.legal_moves(&catalog)[0],
+            score: 30.0,
+            bound: Bound::Lower,
+        };
+        assert_eq!(entry.cutoff(horizon, 10.0, 20.0), Some(30.0));
+        assert_eq!(entry.cutoff(horizon, 10.0, 35.0), None);
+        let upper = Entry {
+            bound: Bound::Upper,
+            ..entry
+        };
+        assert_eq!(upper.cutoff(horizon, 35.0, 45.0), Some(30.0));
+        assert_eq!(upper.cutoff(horizon, 25.0, 35.0), None);
+        let exact = Entry {
+            bound: Bound::Exact,
+            ..entry
+        };
+        assert_eq!(
+            exact.cutoff(
+                Horizon {
+                    depth: 6,
+                    ..horizon
+                },
+                10.0,
+                40.0
+            ),
+            None
+        );
+        assert_eq!(
+            Entry {
+                score: WIN,
+                ..exact
+            }
+            .cutoff(horizon, 10.0, 40.0),
+            None
+        );
+
+        let mut table = Table { slots: vec![None] };
+        table.store(exact);
+        table.store(Entry {
+            depth: 4,
+            score: 12.0,
+            ..entry
+        });
+        assert_eq!(table.get(game.board, horizon).unwrap().score, 30.0);
+        assert!(table.get(game.switch_turn().board, horizon).is_none());
+        assert!(table
+            .get(
+                game.board,
+                Horizon {
+                    kind: SearchKind::Verify,
+                    ..horizon
+                }
+            )
+            .is_none());
+        assert!(table
+            .get(
+                game.board,
+                Horizon {
+                    kind: SearchKind::NullProbe,
+                    ..horizon
+                }
+            )
+            .is_none());
+        assert!(table
+            .get(
+                game.board,
+                Horizon {
+                    extend: false,
+                    ..horizon
+                }
+            )
+            .is_none());
+    }
 
     fn dijkstra(game: &State, color: usize) -> u16 {
         use std::{cmp::Reverse, collections::BinaryHeap};

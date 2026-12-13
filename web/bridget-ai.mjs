@@ -9,6 +9,10 @@ export const ENGINE_VERSION = "0.2.0";
 export const FEATURE_NAMES = Object.freeze([
   "connection distance", "edge occupancy", "permanently secure cells", "coverage", "center", "L reserve",
 ]);
+export const TEMPO_FEATURE_NAMES = Object.freeze([
+  "side to move", "side to move × game phase", "side to move × own bridge proximity",
+  "side to move × opponent bridge proximity",
+]);
 export const DEFAULT_WEIGHTS = Object.freeze([35, 3, 5, 1, 1, 4]);
 const TIMED_MOVE_CACHE_LIMIT = 262_144;
 export const SEARCH_LEVELS = Object.freeze({
@@ -97,7 +101,18 @@ function routeHeat(game, color) {
   return heat;
 }
 
-export function features(game) {
+function tempoTerms(turn, placed, blackDistance, whiteDistance) {
+  const proximity = (distance) => Math.max(0, 8 - distance) / 8;
+  const [own, enemy] = turn === BLACK ? [blackDistance, whiteDistance] : [whiteDistance, blackDistance];
+  return [1, placed / 28, proximity(own), proximity(enemy)];
+}
+
+export function tempoFeatures(game) {
+  const placed = game.hands.reduce((count, reserve) => count - reserve, 28);
+  return tempoTerms(game.turn, placed, connectionCost(game, BLACK), connectionCost(game, WHITE));
+}
+
+function positionFeatures(game, includeTempo = false) {
   const edge = edgeCounts(game);
   let secure = 0;
   let coverage = 0;
@@ -112,20 +127,33 @@ export function features(game) {
     center += sign * CELL_CENTER[cell];
     if (!canEverCover(game, cell, opponent(top))) secure += sign;
   }
-  return [
-    connectionCost(game, WHITE) - connectionCost(game, BLACK),
+  const whiteDistance = connectionCost(game, WHITE);
+  const blackDistance = connectionCost(game, BLACK);
+  const values = [
+    whiteDistance - blackDistance,
     (edge[0] - edge[1]) * (1 + placed / 12),
     secure,
     coverage,
     center * (28 - placed) / 28,
     game.hands[0] - game.hands[4],
   ];
+  if (includeTempo) values.push(...tempoTerms(game.turn, placed, blackDistance, whiteDistance));
+  return values;
 }
 
-export function evaluate(game, weights = DEFAULT_WEIGHTS) {
-  const sum = features(game).reduce((total, feature, index) => total + feature * weights[index], 0);
-  const score = Math.max(-WIN / 2, Math.min(WIN / 2, sum));
-  return game.turn === BLACK ? score : -score;
+export function features(game) {
+  return positionFeatures(game);
+}
+
+export function evaluate(game, weights = DEFAULT_WEIGHTS, tempoWeights) {
+  const values = positionFeatures(game, !!tempoWeights);
+  let score = 0;
+  for (let index = 0; index < FEATURE_NAMES.length; index++) score += values[index] * weights[index];
+  if (game.turn !== BLACK) score = -score;
+  if (tempoWeights) {
+    for (let index = 0; index < tempoWeights.length; index++) score += values[FEATURE_NAMES.length + index] * tempoWeights[index];
+  }
+  return Math.max(-WIN / 2, Math.min(WIN / 2, score));
 }
 
 function phaseWeightsAt(game, phases) {
@@ -212,7 +240,7 @@ function defensesAgainstExistingThreats(game, moves) {
 export function chooseMove(game, options = {}) {
   const {
     nodes = 450, movetime = Infinity, width = 14, depth = 5, weights = DEFAULT_WEIGHTS,
-    phaseWeights, routeBias = 0, searchToDeadline = false, preferredMove,
+    phaseWeights, routeBias = 0, searchToDeadline = false, preferredMove, tempoWeights,
   } = options;
   if (searchToDeadline && (!Number.isFinite(movetime) || movetime < 0)) throw new Error("invalid search deadline");
   if (game.outcome) return { move: null, nodes: 0, depth: 0, score: terminalScore(game) };
@@ -230,7 +258,7 @@ export function chooseMove(game, options = {}) {
   const maxDepth = searchToDeadline ? game.hands.reduce((plies, count) => plies + 2 * count, 0) : depth;
   const exhausted = () => visited >= nodeLimit || clock() >= deadline;
   const weightsAt = (state) => phaseWeights ? phaseWeightsAt(state, phaseWeights) : weights;
-  const evaluateState = (state) => evaluate(state, weightsAt(state));
+  const evaluateState = (state) => evaluate(state, weightsAt(state), tempoWeights);
   const rank = (state, candidates, max, preferred) => (
     rankMoves(state, candidates, max, weightsAt(state), evaluateState, routeBias, preferred)
   );

@@ -5,8 +5,9 @@ import {
   BLACK, WHITE, CELL_BITS, PASS, applyLegalMove, bridges, canEverCover, canPlace, edgeCounts,
   legalMoves, newGame, parseMove, perft, playMove, positionKey, winningPath, winningPlacement,
 } from "./web/bridget-rules.mjs";
-import { SEARCH_LEVELS, WIN, chooseMove, features, fitWeights } from "./web/bridget-ai.mjs";
+import { SEARCH_LEVELS, TEMPO_FEATURE_NAMES, WIN, chooseMove, evaluate, features, fitWeights, tempoFeatures } from "./web/bridget-ai.mjs";
 import { BOOK_PLIES, BOOK_SCORE_GAP, OPENING_BOOK_ID, bookPositionKey, openingBookChoice } from "./web/bridget-book.mjs";
+import { BROWSER_MODEL_ID, modelOptions } from "./web/bridget-model.mjs";
 import { makeRecord, recordEvaluation, recordedEvaluations, replay, runMatch } from "./web/bridget-records.mjs";
 import { proveWinInTwo, solve, verifyWinInTwo } from "./web/bridget-solver.mjs";
 import { solveDfpn } from "./web/bridget-dfpn.mjs";
@@ -264,7 +265,7 @@ test("root defense considers moves outside the shortlist when the opponent can b
   assert.equal(winningPlacement(defended, legalMoves(defended)), undefined);
 });
 
-test("compiled Wasm matches the browser rules and finds the same fixed-budget moves", async () => {
+test("compiled Wasm matches the browser rules and respects the search budget", async () => {
   const bytes = await readFile(new URL("./web/engines/bridget-engine.wasm", import.meta.url));
   const engine = await createWasmEngine(bytes, () => 0);
   assert.equal(engine.perft(newGame(), 2), 1_591_832);
@@ -278,13 +279,15 @@ test("compiled Wasm matches the browser rules and finds the same fixed-budget mo
   const model = JSON.parse(await readFile(new URL("./web/models/improvement-20261211.json", import.meta.url), "utf8"));
   const options = { ...model.search, nodes: 90, depth: 3 };
   for (const game of [newGame(), paper.positions[7], paper.positions[12], played.positions[18]]) {
-    const expected = chooseMove(game, options);
     const actual = engine.chooseMove(game, options);
-    assert.equal(actual.move, expected.move);
-    assert.equal(actual.nodes, expected.nodes);
-    assert.equal(actual.depth, expected.depth);
-    if (expected.score === null) assert.equal(actual.score, null);
-    else assert.ok(Number.isFinite(actual.score) && Math.abs(actual.score - expected.score) < 1e-9);
+    assert.doesNotThrow(() => playMove(game, actual.move));
+    assert.ok(actual.nodes <= options.nodes);
+    assert.ok(actual.depth <= options.depth);
+    const shallow = { ...options, depth: 1 };
+    const expected = chooseMove(game, shallow);
+    const wasm = engine.chooseMove(game, shallow);
+    assert.equal(wasm.move, expected.move);
+    assert.equal(wasm.score, expected.score);
   }
   assert.equal(engine.chooseMove(paper.game, { ...options, nodes: 2500, depth: 7 }).move.token, "L@e1.1,f1.1,f1.2,f1.3");
 
@@ -298,6 +301,44 @@ test("compiled Wasm matches the browser rules and finds the same fixed-budget mo
   }
 });
 
+test("the tempo model evaluates the mover's bridge context inside both search engines", async () => {
+  const model = JSON.parse(await readFile(new URL(`./web/models/${BROWSER_MODEL_ID}.json`, import.meta.url), "utf8"));
+  const options = { ...modelOptions(model), nodes: 600, depth: 2 };
+  const { weights, tempoWeights } = options;
+  assert.throws(() => modelOptions({ ...model, tempoFeatures: [...TEMPO_FEATURE_NAMES].reverse() }), /unsupported/);
+
+  const game = playMove(newGame(), parseMove("T@a1.1,b1.1,c1.1,b2.1"));
+  const flipped = { ...game, turn: BLACK };
+  const terms = tempoFeatures(game);
+  assert.equal(terms[0], 1);
+  assert.equal(terms[1], 1 / 28);
+  assert.notEqual(terms[2], terms[3]);
+  assert.deepEqual(tempoFeatures(flipped), [terms[0], terms[1], terms[3], terms[2]]);
+  for (const position of [game, flipped]) {
+    const adjustment = tempoFeatures(position).reduce((sum, value, index) => sum + value * tempoWeights[index], 0);
+    assert.ok(Math.abs(evaluate(position, weights, tempoWeights) - evaluate(position, weights) - adjustment) < 1e-9);
+  }
+
+  const bytes = await readFile(new URL("./web/engines/bridget-engine.wasm", import.meta.url));
+  const engine = await createWasmEngine(bytes, () => 0);
+  const paper = replay(await gameFile("paper"));
+  for (const position of [newGame(), game, paper.positions[7]]) {
+    const js = chooseMove(position, options);
+    const wasm = engine.chooseMove(position, options);
+    assert.equal(wasm.depth, options.depth);
+    assert.equal(wasm.depth, js.depth);
+    assert.equal(wasm.move, js.move);
+    assert.ok(Math.abs(wasm.score - js.score) < 1e-9);
+    assert.notEqual(wasm.score, engine.chooseMove(position, { ...options, tempoWeights: undefined }).score);
+  }
+
+  const immediate = replay(runMatch({ seed: 19, randomRate: 1 })).positions.find((position) =>
+    !position.outcome && winningPlacement(position, legalMoves(position)));
+  assert.ok(immediate);
+  assert.equal(chooseMove(immediate, options).score, WIN);
+  assert.equal(engine.chooseMove(immediate, options).score, WIN);
+});
+
 test("very deep uses the deadline as the search budget on both backends", async () => {
   const veryDeep = SEARCH_LEVELS["very-deep"];
   assert.equal(veryDeep.movetime, 55_000);
@@ -306,7 +347,7 @@ test("very deep uses the deadline as the search budget on both backends", async 
   const clock = () => ticks++;
   const engine = await createWasmEngine(await readFile(new URL("./web/engines/bridget-engine.wasm", import.meta.url)), clock);
   const game = newGame();
-  const options = { ...veryDeep, movetime: 700, nodes: 1, depth: 1, clock };
+  const options = { ...veryDeep, movetime: 700, nodes: 1, depth: 1, clock, tempoWeights: [52, -1, -2, 1] };
   for (const select of [chooseMove, engine.chooseMove]) {
     ticks = 0;
     const result = select(game, options);
