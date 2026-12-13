@@ -1,0 +1,275 @@
+import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
+import test from "node:test";
+import {
+  BLACK, WHITE, CELL_BITS, PASS, applyLegalMove, bridges, canEverCover, canPlace, edgeCounts,
+  legalMoves, newGame, parseMove, perft, playMove, positionKey, winningPath, winningPlacement,
+} from "./web/bridget-rules.mjs";
+import { chooseMove, features, fitWeights } from "./web/bridget-ai.mjs";
+import { BOOK_PLIES, BOOK_SCORE_GAP, OPENING_BOOK_ID, bookPositionKey, openingBookMove } from "./web/bridget-book.mjs";
+import { makeRecord, replay, runMatch } from "./web/bridget-records.mjs";
+import { proveWinInTwo, solve, verifyWinInTwo } from "./web/bridget-solver.mjs";
+import { solveDfpn } from "./web/bridget-dfpn.mjs";
+import { createProtocol } from "./web/bridget-protocol.mjs";
+import { createWasmEngine } from "./web/bridget-wasm.mjs";
+
+async function gameFile(filename) {
+  return JSON.parse(await readFile(new URL("./web/games/" + filename + ".json", import.meta.url), "utf8"));
+}
+
+test("initial placements and two-ply enumeration match the independent count", () => {
+  const game = newGame();
+  const first = legalMoves(game);
+  assert.equal(first.length, 1345);
+  assert.equal(new Set(first.map((move) => positionKey(applyLegalMove(game, move), true))).size, 174);
+  assert.equal(perft(game, 2), 1_591_832);
+  assert.equal(game.heights.reduce((sum, height) => sum + height, 0), 0);
+});
+
+test("the bundled opening book branches across legal, closely scored placements", async () => {
+  const book = JSON.parse(await readFile(new URL("./web/books/" + OPENING_BOOK_ID + ".json", import.meta.url), "utf8"));
+  const visited = new Set();
+  function inspect(game) {
+    const key = bookPositionKey(game);
+    const entries = book.positions[key];
+    if (!entries || visited.has(key)) return;
+    assert.ok(game.ply < BOOK_PLIES);
+    visited.add(key);
+    const best = Math.max(...entries.map(([, score]) => score));
+    const children = entries.map(([token, score]) => {
+      assert.ok(best - score <= BOOK_SCORE_GAP);
+      return playMove(game, parseMove(token));
+    });
+    assert.equal(new Set(children.map((child) => positionKey(child, true))).size, entries.length);
+    for (const child of children) inspect(child);
+  }
+  const initial = newGame();
+  inspect(initial);
+  assert.equal(visited.size, Object.keys(book.positions).length);
+
+  const lines = new Set();
+  for (let seed = 0; seed < 128; seed++) {
+    let game = initial;
+    const tokens = [];
+    for (let ply = 0; ply < BOOK_PLIES; ply++) {
+      const move = openingBookMove(book, game, seed);
+      assert.ok(move);
+      assert.equal(openingBookMove(book, game, seed), move);
+      game = playMove(game, move);
+      tokens.push(move.token);
+    }
+    assert.equal(openingBookMove(book, game, seed), null);
+    lines.add(tokens.join(" "));
+  }
+  assert.ok(lines.size >= 4);
+  const key = bookPositionKey(initial);
+  assert.equal(openingBookMove(book, initial, undefined), null);
+  assert.equal(openingBookMove(null, initial, 0), null);
+  assert.equal(openingBookMove({ positions: { [key]: [["pass", 0]] } }, initial, 0), null);
+});
+
+test("a piece can cover an opponent when every cube is supported", () => {
+  const game = newGame();
+  const first = parseMove("O@b2.1,a2.1,b1.1,a1.1");
+  assert.equal(first.token, "O@a1.1,b1.1,a2.1,b2.1");
+  const next = playMove(game, first);
+  const cover = parseMove("L@a2.2,b2.2,c2.1,c2.2");
+  assert.throws(() => playMove(game, cover), /unsupported/);
+  assert.throws(() => playMove(next, first), /occupied/);
+  const covered = playMove(next, cover);
+  assert.equal(covered.tops[8], WHITE);
+  assert.equal(covered.heights[8], 2);
+  assert.equal(next.tops[8], BLACK);
+  assert.equal(parseMove("O@a1.2,b1.2,a2.2,b2.2"), undefined);
+  assert.equal(parseMove("O@a9.1,b9.1,a2.1,b2.1"), undefined);
+  assert.throws(() => playMove(game, PASS), /pass is legal only/);
+});
+
+test("permanent-cell test never excludes a cover available now", () => {
+  for (const seed of [8, 19, 140, 178]) {
+    const { positions } = replay(runMatch({ seed, randomRate: 1 }));
+    for (const game of positions) {
+      for (const move of legalMoves(game)) {
+        if (move === PASS) continue;
+        for (const { cell, before } of move.columns) {
+          if (before > 0) assert.ok(canEverCover(game, cell, game.turn));
+        }
+      }
+    }
+  }
+  const almostFilled = newGame();
+  almostFilled.heights.fill(3);
+  almostFilled.heights[27] = 1;
+  assert.equal(canEverCover(almostFilled, 27, WHITE), false);
+});
+
+test("north-south and west-east bridges require edge adjacency", () => {
+  const mask = (cells) => cells.reduce((bits, cell) => bits | CELL_BITS[cell], 0n);
+  assert.equal(bridges(mask([0, 1, 2, 3, 4, 5, 6, 7])), true);
+  assert.equal(bridges(mask([7, 15, 23, 31, 39, 47, 55, 63])), true);
+  assert.equal(bridges(mask([0, 9, 18, 27, 36, 45, 54, 63])), false);
+  assert.equal(bridges(mask([7, 8, 17, 26, 35, 44, 53, 62])), false);
+});
+
+test("stalemate counts each border square once and allows a draw", () => {
+  const tie = replay(runMatch({ seed: 19, randomRate: 1 })).game;
+  assert.deepEqual(tie.outcome, { winner: 0, reason: "stalemate", edge: [12, 12] });
+  const different = replay(runMatch({ seed: 8, randomRate: 1 })).game;
+  assert.deepEqual(different.outcome, { winner: WHITE, reason: "stalemate", edge: [9, 15] });
+  assert.equal(different.tops.filter((color) => color === BLACK).length, 31);
+  assert.equal(different.tops.filter((color) => color === WHITE).length, 29);
+  assert.equal(canPlace(different, BLACK), false);
+  assert.equal(canPlace(different, WHITE), false);
+});
+
+test("forced pass consumes no piece and the next turn can regain a legal move", () => {
+  const real = replay(runMatch({ seed: 140, randomRate: 1 }));
+  const index = real.moves.indexOf(PASS);
+  assert.ok(index >= 0);
+  assert.deepEqual(legalMoves(real.positions[index]), [PASS]);
+  assert.deepEqual(real.positions[index].hands, real.positions[index + 1].hands);
+  assert.notEqual(real.positions[index].turn, real.positions[index + 1].turn);
+
+  // A constructed position isolates the effect of an opponent adding support.
+  const game = newGame();
+  game.heights.set("3333133003333333332333333331333330313332033330333323300333332203".split("").map(Number));
+  for (const [cell, height] of game.heights.entries()) {
+    if (height === 0) continue;
+    const color = 1 + ((cell + (cell >> 3)) % 2);
+    game.tops[cell] = color;
+    game.visible[color] |= CELL_BITS[cell];
+  }
+  game.hands.set([0, 0, 1, 0], 0);
+  assert.deepEqual(legalMoves(game), [PASS]);
+  const after = playMove(playMove(game, PASS), parseMove("L@g7.1,g8.1,g8.2,g8.3"));
+  assert.equal(after.turn, BLACK);
+  assert.ok(legalMoves(after).some(({ token }) => token === "T@f7.1,f7.2,f7.3,g7.2"));
+});
+
+test("bundled self-play replays and never accepts moves past the result", async () => {
+  const record = await gameFile("sample");
+  const { game } = replay(record);
+  assert.equal(game.ply, 27);
+  assert.equal(game.outcome.winner, BLACK);
+  assert.ok(winningPath(game, BLACK).length >= 8);
+  assert.deepEqual(edgeCounts(game), [12, 11]);
+  assert.throws(() => replay({ ...record, moves: [...record.moves, "pass"] }), /already over/);
+  assert.throws(() => replay({ ...record, result: { ...record.result, winner: "white" } }), /disagrees/);
+  assert.throws(() => replay({ ...makeRecord(), moves: ["pass"] }), /move 1/);
+});
+
+test("published 16-ply diagram and forced two-turn win reproduce", async () => {
+  const { game, positions } = replay(await gameFile("paper"));
+  assert.deepEqual(positions.slice(1).map((position) => legalMoves(position).length),
+    [1159, 1124, 966, 922, 899, 836, 819, 685, 634, 615, 494, 457, 433, 315, 355, 285]);
+  const symbols = [...game.heights].map((height, cell) => (
+    "・■◆★□◇☆"[height ? height + (game.tops[cell] === WHITE ? 3 : 0) : 0]
+  )).join("");
+  assert.deepEqual(symbols.match(/.{8}/gu), [
+    "■■■◆・・・・", "◇☆◇☆☆★・・", "◇★◆◆■◆□・", "◇・★☆◇□□・",
+    "・・★・☆・・・", "□☆☆◇・・・・", "・・◆・・・・・", "・・■・・・・・",
+  ]);
+
+  const { status, certificate } = proveWinInTwo(game, { nodes: 5000 });
+  assert.equal(status, "proven");
+  assert.deepEqual(verifyWinInTwo(game, certificate), {
+    winner: BLACK, move: "L@e1.1,f1.1,f1.2,f1.3", replies: 328,
+  });
+  assert.throws(() => verifyWinInTwo(game, { ...certificate, replies: certificate.replies.slice(1) }), /every legal reply/);
+  assert.throws(() => verifyWinInTwo(game, { ...certificate, replies: [
+    { ...certificate.replies[0], win: "pass" }, ...certificate.replies.slice(1),
+  ] }), /pass is legal only/);
+});
+
+function exhaustive(game) {
+  if (game.outcome) return game.outcome.winner === 0 ? 0 : game.outcome.winner === game.turn ? 1 : -1;
+  let best = -1;
+  for (const move of legalMoves(game)) {
+    const other = exhaustive(applyLegalMove(game, move));
+    if (other === -1) return 1;
+    if (other === 0) best = 0;
+  }
+  return best;
+}
+
+test("exact solver agrees with exhaustive late positions and reports budget exhaustion", () => {
+  for (const seed of [8, 19, 140, 178]) {
+    const { positions } = replay(runMatch({ seed, randomRate: 1 }));
+    for (const game of positions.slice(-4)) {
+      const expected = exhaustive(game);
+      const result = solve(game, { nodes: 100_000 });
+      assert.equal(result.status, "solved");
+      assert.equal(result.value, expected);
+      if (result.move) playMove(game, parseMove(result.move));
+      const dfpn = solveDfpn(game, { nodes: 100_000 });
+      assert.equal(dfpn.status, "solved");
+      assert.equal(dfpn.value, expected);
+      if (dfpn.move) playMove(game, parseMove(dfpn.move));
+    }
+  }
+  const result = solve(newGame(), { nodes: 1 });
+  assert.equal(result.status, "unknown");
+  assert.equal(result.value, null);
+  assert.equal(result.nodes, 1);
+  const dfpn = solveDfpn(newGame(), { nodes: 1 });
+  assert.equal(dfpn.status, "unknown");
+  assert.equal(dfpn.nodes, 1);
+});
+
+test("baseline search observes its node budget and training produces finite weights", () => {
+  const game = newGame();
+  const first = chooseMove(game, { nodes: 30, movetime: Infinity });
+  assert.ok(first.nodes <= 30);
+  const after = playMove(game, first.move);
+  const weights = fitWeights([{ features: features(game), target: 0.5 }, { features: features(after), target: 1 }]);
+  assert.ok(weights.every(Number.isFinite));
+  assert.notDeepEqual(weights, fitWeights([{ features: features(game), target: 0.5 }]));
+});
+
+test("root defense considers moves outside the shortlist when the opponent can bridge", () => {
+  const { positions } = replay(runMatch({ seed: 9, randomRate: 1 }));
+  const game = positions[11];
+  const tempting = playMove(game, parseMove("S@d4.1,e4.1,e4.2,f4.2"));
+  assert.ok(winningPlacement(tempting, legalMoves(tempting)));
+
+  const { move } = chooseMove(game, { nodes: 30, depth: 3, width: 8 });
+  const defended = playMove(game, move);
+  assert.equal(winningPlacement(defended, legalMoves(defended)), undefined);
+});
+
+test("compiled Wasm matches the browser rules and finds the same fixed-budget moves", async () => {
+  const bytes = await readFile(new URL("./web/engines/bridget-engine.wasm", import.meta.url));
+  const engine = await createWasmEngine(bytes, () => 0);
+  assert.equal(engine.perft(newGame(), 2), 1_591_832);
+
+  const paper = replay(await gameFile("paper"));
+  const played = replay(runMatch({ seed: 140, randomRate: 1 }));
+  const passIndex = played.moves.indexOf(PASS);
+  assert.equal(engine.chooseMove(played.positions[passIndex]).move, PASS);
+  assert.equal(engine.chooseMove(played.game).move, null);
+
+  const model = JSON.parse(await readFile(new URL("./web/models/improvement-20261211.json", import.meta.url), "utf8"));
+  const options = { ...model.search, nodes: 90, depth: 3 };
+  for (const game of [newGame(), paper.positions[7], paper.positions[12], played.positions[18]]) {
+    const expected = chooseMove(game, options);
+    const actual = engine.chooseMove(game, options);
+    assert.equal(actual.move, expected.move);
+    assert.equal(actual.nodes, expected.nodes);
+    assert.equal(actual.depth, expected.depth);
+    if (expected.score === null) assert.equal(actual.score, null);
+    else assert.ok(Number.isFinite(actual.score) && Math.abs(actual.score - expected.score) < 1e-9);
+  }
+  assert.equal(engine.chooseMove(paper.game, { ...options, nodes: 2500, depth: 7 }).move.token, "L@e1.1,f1.1,f1.2,f1.3");
+});
+
+test("text protocol rejects illegal and out-of-turn moves and consumes a generated move", () => {
+  const handle = createProtocol();
+  assert.equal(handle("1 new_game gpcc-2026").output, "=1\n\n");
+  assert.match(handle("2 play W pass").output, /^\?2 out of turn/);
+  assert.match(handle("3 play B pass").output, /^\?3 pass is legal only/);
+  const reply = handle("4 genmove B nodes 20");
+  const token = /^=4 (\S+)\n\n$/.exec(reply.output)?.[1];
+  assert.ok(parseMove(token));
+  assert.match(handle("5 genmove B").output, /^\?5 out of turn/);
+  assert.deepEqual(handle("6 quit"), { output: "=6\n\n", quit: true });
+});

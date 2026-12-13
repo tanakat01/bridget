@@ -1,0 +1,59 @@
+import { DEFAULT_WEIGHTS } from "./bridget-ai.mjs";
+import { moveFromId, playMove } from "./bridget-rules.mjs";
+
+const CELLS = 64;
+const INPUT_BYTES = CELLS + 8 + 2;
+const MAX_NODES = 0xffff_ffff;
+
+export const WASM_SEARCH_LIMITS = Object.freeze({
+  fast: Object.freeze({ nodes: 600, depth: 4 }),
+  standard: Object.freeze({ nodes: 3600, depth: 6 }),
+  deep: Object.freeze({ nodes: 16000, depth: 9 }),
+});
+
+function catalogHash() {
+  let hash = 2166136261;
+  for (let id = 1, move; (move = moveFromId(id)); id++) {
+    for (const byte of [move.piece, ...move.voxels]) hash = Math.imul(hash ^ byte, 16777619);
+  }
+  return hash >>> 0;
+}
+
+export async function createWasmEngine(bytes, now = () => globalThis.performance.now()) {
+  const { instance } = await WebAssembly.instantiate(bytes, { env: { now_ms: now } });
+  const wasm = instance.exports;
+  if (wasm.bridget_abi_version() !== 1 || (wasm.bridget_catalog_hash() >>> 0) !== catalogHash()) {
+    throw new Error("incompatible BRIDGET Wasm engine");
+  }
+
+  function setPosition(game) {
+    const input = new Uint8Array(wasm.memory.buffer, wasm.bridget_input_ptr(), INPUT_BYTES);
+    for (let cell = 0; cell < CELLS; cell++) input[cell] = (game.heights[cell] << 2) | game.tops[cell];
+    input.set(game.hands, CELLS);
+    input[CELLS + 8] = game.turn - 1;
+    input[CELLS + 9] = game.ply;
+  }
+
+  return {
+    chooseMove(game, { nodes = 450, movetime = Infinity, width = 14, depth = 5, weights = DEFAULT_WEIGHTS } = {}) {
+      if (game.outcome) return { move: null, nodes: 0, depth: 0 };
+      setPosition(game);
+      const id = wasm.bridget_search(Math.min(nodes, MAX_NODES), movetime, width, depth, ...weights);
+      const move = moveFromId(id);
+      if (!move) throw new Error("Wasm engine returned no legal move");
+      playMove(game, move);
+      const score = wasm.bridget_score?.();
+      return { move, nodes: wasm.bridget_nodes() >>> 0, depth: wasm.bridget_depth(), score: Number.isFinite(score) ? score : null };
+    },
+    perft(game, depth) {
+      setPosition(game);
+      return wasm.bridget_perft(depth);
+    },
+  };
+}
+
+export async function loadWasmEngine() {
+  const response = await fetch(new URL("./engines/bridget-engine.wasm", import.meta.url));
+  if (!response.ok) throw new Error("could not load BRIDGET Wasm engine (" + response.status + ")");
+  return createWasmEngine(await response.arrayBuffer());
+}

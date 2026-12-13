@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="BRIDGETの遊び方とルール。How to play BRIDGET under the GPCC 2026 rules.">
+  <title>BRIDGET — 遊び方 / How to play</title>
+  <link rel="stylesheet" href="./bridget.css">
+</head>
+<body>
+  <header class="site-header">
+    <div class="header-inner">
+      <a class="wordmark" href="./">BRIDGET<span></span></a>
+      <nav class="guide-play-links" aria-label="対局 / Play">
+        <a href="./">対局</a>
+        <a href="./?lang=en" lang="en">Play in English</a>
+      </nav>
+    </div>
+  </header>
+  <main class="guide" aria-label="遊び方 / How to play">
+    <h1>遊び方 <span lang="en">/ How to play</span></h1>
+    <div class="guide-columns">
+      <section aria-labelledby="guide-ja">
+        <h2 id="guide-ja">日本語</h2>
+        <p>BRIDGETは8×8の盤で遊ぶ立体連結ゲームです。黒が先手で、両者はL・S・Tを各4個、Oを2個持ちます。</p>
+        <h3>置き方と勝敗</h3>
+        <p>駒は少なくとも1つの立方体を盤に接させ、下に空間が残らないように置きます。真上から見て、自分の色のマスを縦横につなげて東西または南北の対辺に届けば勝ちです。</p>
+        <p>置ける駒がない側はパスします。両者が置けなくなったら、外周で自分の色が最上段にあるマスを数え、多い方が勝ちます。同数なら引き分けです。</p>
+        <h3>対局と棋譜</h3>
+        <ol>
+          <li>「人間 対 AI」を選び、自分の色を指定して「対局を開始」を押します。</li>
+          <li>駒を選び、盤の緑の点を押します。矢印で向きを選び、「この向きで置く」で着手します。数字は各マスの高さです。</li>
+          <li>「AI 対 AI」では両者の探索の長さを選べます。新規対局では定跡から序盤を選びます。</li>
+          <li>「棋譜」では対局例や保存したJSONを再生できます。「立体」で駒の積み重なりを確認できます。</li>
+        </ol>
+      </section>
+      <section lang="en" aria-labelledby="guide-en">
+        <h2 id="guide-en">English</h2>
+        <p>BRIDGET is a stacking and connection game on an 8×8 board. Black plays first. Each player has four each of L, S and T, and two O pieces.</p>
+        <h3>Placement and scoring</h3>
+        <p>At least one cube of every piece must touch the board, and each cube must be supported from below. Looking down from above, connect two opposite edges with an orthogonally adjacent chain of your color to win.</p>
+        <p>If you have no legal placement, you pass. When neither side can place a piece, the player who controls more border squares from above wins. Equal scores are a draw.</p>
+        <h3>Play and replay</h3>
+        <ol>
+          <li>Choose <strong>Human vs AI</strong>, set your color and select <strong>Start game</strong>.</li>
+          <li>Pick a piece and select a green marker. Use the arrows to choose an orientation, then select <strong>Place piece</strong>. The numbers show column heights.</li>
+          <li>In <strong>AI vs AI</strong>, you can set the search level for each side. New games choose their first moves from an opening book.</li>
+          <li>Use <strong>Replay</strong> to view an example or open a saved JSON game. The <strong>3D</strong> view shows the stacked pieces.</li>
+        </ol>
+      </section>
+    </div>
+    <p class="guide-sources"><a href="https://prosym.org/gpcc/gpcc26.htm#g2">GPCC 2026 出題 <span lang="en">/ Rules source (Japanese)</span></a> · <a href="https://www.nue.org/nue/nue-essays/nue-essays/Bridget-programming.pdf#page=11">論文付録の棋譜 <span lang="en">/ Example game source (Japanese)</span></a></p>
+  </main>
+</body>
+</html>

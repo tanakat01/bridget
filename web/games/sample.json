@@ -1,0 +1,62 @@
+{
+  "format": "bridget-game",
+  "version": 1,
+  "rules": "gpcc-2026",
+  "players": {
+    "black": "Search",
+    "white": "Search"
+  },
+  "seed": 57,
+  "settings": {
+    "engineVersion": "development-baseline",
+    "black": {
+      "nodes": 90,
+      "width": 8,
+      "depth": 2
+    },
+    "white": {
+      "nodes": 90,
+      "width": 8,
+      "depth": 2
+    },
+    "randomRate": 0,
+    "openingPlies": 4
+  },
+  "moves": [
+    "T@f5.1,g5.1,g5.2,h5.1",
+    "L@a2.1,a3.1,a3.2,a3.3",
+    "L@b2.1,c2.1,d2.1,d3.1",
+    "S@a4.1,a5.1,b5.1,b6.1",
+    "L@a5.2,b5.2,c5.1,c5.2",
+    "S@f3.1,f4.1,f4.2,f5.2",
+    "O@d4.1,e4.1,d5.1,e5.1",
+    "L@d4.2,d5.2,d6.1,d6.2",
+    "L@c4.1,c4.2,c4.3,d4.3",
+    "L@b4.1,b4.2,b4.3,b5.3",
+    "S@a1.1,a1.2,a2.2,a2.3",
+    "S@d3.2,d3.3,e3.1,e3.2",
+    "T@e6.1,f6.1,f6.2,g6.1",
+    "L@e5.2,e6.2,e7.1,e7.2",
+    "S@f1.1,f2.1,f2.2,f3.2",
+    "T@c6.1,c7.1,d7.1,c8.1",
+    "S@b6.2,b7.1,b7.2,b8.1",
+    "S@d1.1,d1.2,d2.2,d2.3",
+    "S@c8.2,d8.1,d8.2,e8.1",
+    "T@e8.2,f8.1,f8.2,f8.3",
+    "T@h2.1,g3.1,h3.1,h4.1",
+    "T@e1.1,e1.2,e1.3,f1.2",
+    "O@g7.1,h7.1,g8.1,h8.1",
+    "T@h5.2,h6.1,h6.2,h7.2",
+    "T@g4.1,g4.2,g4.3,h4.2",
+    "O@g1.1,g1.2,h1.1,h1.2",
+    "L@g1.3,g2.1,g2.2,g2.3"
+  ],
+  "result": {
+    "winner": "black",
+    "reason": "bridge",
+    "edge": {
+      "black": 12,
+      "white": 11
+    }
+  }
+}
