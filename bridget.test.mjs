@@ -80,6 +80,7 @@ test("game annotations use Black's perspective and preserve unscored moves", asy
   assert.deepEqual(search, { score: -WIN, depth: 1, source: "search" });
   assert.equal(even.score, 0);
   assert.equal(recordEvaluation({ score: null, depth: 0, backend: "rust-wasm" }, WHITE), null);
+  assert.equal(recordEvaluation({ score: 48, depth: 0, backend: "javascript" }, BLACK), null);
   assert.equal(recordEvaluation(undefined, BLACK), null);
   assert.ok(recordedEvaluations(record).every((entry) => entry === null));
 
@@ -286,6 +287,15 @@ test("compiled Wasm matches the browser rules and finds the same fixed-budget mo
     else assert.ok(Number.isFinite(actual.score) && Math.abs(actual.score - expected.score) < 1e-9);
   }
   assert.equal(engine.chooseMove(paper.game, { ...options, nodes: 2500, depth: 7 }).move.token, "L@e1.1,f1.1,f1.2,f1.3");
+
+  const defense = replay(runMatch({ seed: 5, randomRate: 1 })).positions[5];
+  for (const search of [chooseMove, engine.chooseMove]) {
+    const result = search(defense, { width: 1, depth: 1, nodes: 450 });
+    const next = playMove(defense, result.move);
+    assert.equal(winningPlacement(next, legalMoves(next)), undefined);
+    assert.equal(result.depth, 1);
+    assert.equal(result.score, null);
+  }
 });
 
 test("very deep uses the deadline as the search budget on both backends", async () => {

@@ -500,10 +500,7 @@ pub(crate) fn choose(
             let child = game.play(catalog, id);
             if child.outcome.is_some() || !child.can_win(catalog) {
                 principal = id;
-                score = Some(
-                    -terminal_score(&child)
-                        .unwrap_or_else(|| evaluate(&child, catalog, search.options.weights)),
-                );
+                score = terminal_score(&child).map(|value| -value);
                 break;
             }
         }

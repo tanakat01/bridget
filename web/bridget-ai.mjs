@@ -335,7 +335,7 @@ export function chooseMove(game, options = {}) {
       visited++;
       const child = applyLegalMove(game, move);
       if (child.outcome || !winningPlacement(child, legalMoves(child))) {
-        return { move, nodes: visited, depth: 1, score: child.outcome ? -terminalScore(child) : -evaluateState(child) };
+        return { move, nodes: visited, depth: 1, score: child.outcome ? -terminalScore(child) : null };
       }
     }
   }

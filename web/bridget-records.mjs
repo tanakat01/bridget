@@ -23,7 +23,7 @@ export function recordResult(game) {
 function validEvaluation(entry) {
   return Number.isFinite(entry?.score) && Math.abs(entry.score) <= WIN
     && (entry.source === "search" || entry.source === "opening-book")
-    && Number.isInteger(entry.depth) && entry.depth >= 0 && entry.depth <= MAX_PLIES;
+    && Number.isInteger(entry.depth) && entry.depth > 0 && entry.depth <= MAX_PLIES;
 }
 
 export function recordEvaluation(analysis, turn) {

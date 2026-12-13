@@ -26,9 +26,9 @@ AIはブラウザのWeb Worker内で動きます。同梱のRust/WebAssemblyエ�
 
 The browser runs the bundled Rust/WebAssembly engine in a Web Worker and falls back to the JavaScript engine if Wasm cannot load. The browser and CLI share the rules and record validation.
 
-盤の下のグラフにAI着手時の評価値を表示します。プラスは黒有利、マイナスは白有利です。枠付きの棒は定跡に保存された評価値で、勝ちを示す探索値は上下端のマーカーで表示します。人間の手や評価値のない手は空欄です。保存したJSON棋譜にも評価値が含まれ、再生中はグラフから着手を選べます。
+盤の下のグラフに、黒AIと白AIが着手を決めた探索の評価値を別々の折れ線で表示します。両方とも黒視点で、プラスは黒有利、マイナスは白有利です。白抜きの点は定跡作成時の探索値、上下端のひし形は勝ちを示す探索値です。人間が着手した手や、探索値が得られなかった手には点がありません。保存したJSON棋譜にも評価値が含まれ、再生中はグラフから着手を選べます。
 
-The chart below the board shows the AI's evaluation when it chose each move. Positive values favor Black and negative values favor White. Outlined bars show opening-book scores. Markers at the top or bottom indicate the engine's win score. Human moves and unscored moves leave gaps. Saved JSON records include the scores, and selecting a move on the chart seeks to that move during replay.
+The chart below the board plots a separate line for each AI's search scores. Both lines are shown from Black's perspective. Positive values favor Black and negative values favor White. Hollow points show the searches used to build the opening book. Diamonds at the top or bottom indicate the engine's win score. Human moves and moves without a search score have no point. Saved JSON records include the scores, and selecting a move on the chart seeks to that move during replay.
 
 探索の「特に長い」は、1手につき約55秒を使って読みを深めます。残り駒で可能な手数まで探索し、時間切れの際は最後まで読み切った深さの結果を使います。定跡の手は先に調べる候補として使います。合法手が1つだけの場合や、探索とは別の全応手確認で短い勝ち筋が証明できた場合は早く着手します。思考中は対局画面に経過秒数が表示されます。
 
