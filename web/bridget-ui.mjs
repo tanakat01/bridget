@@ -1,7 +1,7 @@
 import {
   BLACK, WHITE, PASS, PIECES, edgeCounts, legalMoves, newGame, parseMove, playMove, remaining, winningPath,
 } from "./bridget-rules.mjs";
-import { ENGINE_VERSION } from "./bridget-ai.mjs";
+import { ENGINE_VERSION, SEARCH_LEVELS } from "./bridget-ai.mjs";
 import { OPENING_BOOK_ID } from "./bridget-book.mjs";
 import { createEvaluationChart } from "./bridget-evaluation-chart.mjs";
 import { translate } from "./bridget-language.mjs";
@@ -16,7 +16,6 @@ const stocks = [[BLACK, "black"], [WHITE, "white"]].map(([color, side]) => ({
   color, label: byId(side + "-stock-label"), grid: byId(side + "-stock"), selectable: null, tiles: [],
 }));
 const SESSION = "bridget-session-1";
-const LEVELS = ["fast", "standard", "deep"];
 let language = new URL(location.href).searchParams.get("lang") === "en" ? "en" : "ja";
 const t = (key, values) => translate(language, key, values);
 const playerName = (color) => t(color === BLACK ? "black" : "white");
@@ -217,7 +216,7 @@ function restore() {
     const saved = JSON.parse(localStorage.getItem(SESSION));
     if (!saved || !["human", "ai"].includes(saved.config?.mode)
       || ![BLACK, WHITE].includes(saved.config.color)
-      || !["fast", "standard", "deep"].includes(saved.config.level)) return;
+      || !Object.hasOwn(SEARCH_LEVELS, saved.config.level)) return;
     const loaded = replay(saved.record);
     gameRecord = saved.record;
     if (gameRecord.evaluations !== undefined) gameRecord.evaluations = recordedEvaluations(gameRecord);
@@ -234,7 +233,7 @@ function restore() {
 }
 
 function readLevel(level, fallback = "standard") {
-  return LEVELS.includes(level) ? level : fallback;
+  return Object.hasOwn(SEARCH_LEVELS, level) ? level : fallback;
 }
 
 function seatLevel(color) {

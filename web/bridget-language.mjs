@@ -8,6 +8,7 @@ const messages = {
   fast: ["短い", "Fast"],
   standard: ["標準", "Standard"],
   deep: ["長い", "Deep"],
+  "very-deep": ["特に長い", "Very deep"],
   aiName: ["BRIDGET AI（{level}）", "BRIDGET AI ({level})"],
   title: ["BRIDGET 対局と棋譜", "BRIDGET — Play and replay"],
   humanGame: ["AIと対局", "Play against AI"],

@@ -14,6 +14,7 @@ export const SEARCH_LEVELS = Object.freeze({
   fast: Object.freeze({ nodes: 90, movetime: 500, depth: 3, width: 8 }),
   standard: Object.freeze({ nodes: 450, movetime: 1600, depth: 5, width: 14 }),
   deep: Object.freeze({ nodes: 2500, movetime: 5500, depth: 7, width: 22 }),
+  "very-deep": Object.freeze({ nodes: 25000, movetime: 55000, depth: 12, width: 22 }),
 });
 
 const CELL_CENTER = Array.from({ length: 64 }, (_, cell) => {

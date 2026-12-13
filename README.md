@@ -30,6 +30,10 @@ The browser runs the bundled Rust/WebAssembly engine in a Web Worker and falls b
 
 The chart below the board shows the AI's evaluation when it chose each move. Positive values favor Black and negative values favor White. Outlined bars show opening-book scores. Markers at the top or bottom indicate the engine's win score. Human moves and unscored moves leave gaps. Saved JSON records include the scores, and selecting a move on the chart seeks to that move during replay.
 
+探索の「特に長い」は、1手の時間上限が55秒、Rust/Wasm版の探索上限が160,000ノード・16手読みです。「長い」の時間・ノード上限の10倍です。AIが先にノード数や深さの上限に達したり、勝ち筋を見つけたりした場合は早く着手します。
+
+Very deep allows up to 55 seconds per move. The Rust/Wasm engine can search up to 160,000 nodes and 16 plies. The time and node limits are ten times those of Deep. The AI may return earlier if it reaches another search limit or finds a winning line.
+
 ## GitHub Pagesで公開 / Deploy to GitHub Pages
 
 1. `tanakat01/bridget` を空の公開リポジトリとして作成し、このソース一式を `main` ブランチへプッシュします。 / Create an empty public repository named `tanakat01/bridget` and push these files to `main`.
@@ -50,9 +54,9 @@ git push -u origin main
 
 ## 開発と実験 / Development and experiments
 
-新しく開始する対局では、検証済みモデル `improvement-20261211` を両方のAI席で使います。探索の「標準」では検証時の探索幅18を使い、「短い」と「長い」にはそれぞれの探索幅を使います。使用モデルは棋譜の `settings.aiModel` に記録します。更新前に着手済みの対局を再開すると、従来のモデルで続けられます。
+新しく開始する対局では、検証済みモデル `improvement-20261211` を両方のAI席で使います。探索の「標準」では検証時の探索幅18を使い、ほかの設定ではそれぞれの探索幅を使います。使用モデルは棋譜の `settings.aiModel` に記録します。更新前に着手済みの対局を再開すると、従来のモデルで続けられます。
 
-New games use the `improvement-20261211` evaluation model for both AI seats. Standard search has width 18, and Fast and Deep use their own widths. The record stores the model ID in `settings.aiModel`, so older games can resume with their original model.
+New games use the `improvement-20261211` evaluation model for both AI seats. Standard search has width 18, and the other levels use their configured widths. The record stores the model ID in `settings.aiModel`, so older games can resume with their original model.
 
 ### Rustエンジンの再ビルド / Rebuild the Rust engine
 

@@ -105,8 +105,22 @@
           <div class="fields">
             <label for="opponent-mode"><span data-en="Game mode">対局形式</span><select id="opponent-mode"><option value="human" data-en="Human vs AI">人間 対 AI</option><option value="ai" data-en="AI vs AI">AI 対 AI</option></select></label>
             <label for="player-color" id="color-label"><span data-en="Your color">自分の色</span><select id="player-color"><option value="1" data-en="Black (first)">黒（先手）</option><option value="2" data-en="White (second)">白（後手）</option></select></label>
-            <label for="level" id="level-label"><span id="level-heading">探索の長さ</span><select id="level"><option value="fast" data-en="Fast">短い</option><option value="standard" selected data-en="Standard">標準</option><option value="deep" data-en="Deep">長い</option></select></label>
-            <label for="white-level" id="white-level-label" hidden><span data-en="White AI search">白AIの探索</span><select id="white-level"><option value="fast" data-en="Fast">短い</option><option value="standard" selected data-en="Standard">標準</option><option value="deep" data-en="Deep">長い</option></select></label>
+            <label for="level" id="level-label"><span id="level-heading">探索の長さ</span>
+              <select id="level">
+                <option value="fast" data-en="Fast">短い</option>
+                <option value="standard" selected data-en="Standard">標準</option>
+                <option value="deep" data-en="Deep">長い</option>
+                <option value="very-deep" data-en="Very deep (up to 55 s)">特に長い（最大55秒）</option>
+              </select>
+            </label>
+            <label for="white-level" id="white-level-label" hidden><span data-en="White AI search">白AIの探索</span>
+              <select id="white-level">
+                <option value="fast" data-en="Fast">短い</option>
+                <option value="standard" selected data-en="Standard">標準</option>
+                <option value="deep" data-en="Deep">長い</option>
+                <option value="very-deep" data-en="Very deep (up to 55 s)">特に長い（最大55秒）</option>
+              </select>
+            </label>
           </div>
           <button type="button" class="quiet" id="new-game" data-en="Start game">対局を開始</button>
           <button type="button" class="quiet" id="pause-ai" hidden>一時停止</button>

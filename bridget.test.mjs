@@ -5,13 +5,13 @@ import {
   BLACK, WHITE, CELL_BITS, PASS, applyLegalMove, bridges, canEverCover, canPlace, edgeCounts,
   legalMoves, newGame, parseMove, perft, playMove, positionKey, winningPath, winningPlacement,
 } from "./web/bridget-rules.mjs";
-import { WIN, chooseMove, features, fitWeights } from "./web/bridget-ai.mjs";
+import { SEARCH_LEVELS, WIN, chooseMove, features, fitWeights } from "./web/bridget-ai.mjs";
 import { BOOK_PLIES, BOOK_SCORE_GAP, OPENING_BOOK_ID, bookPositionKey, openingBookChoice } from "./web/bridget-book.mjs";
 import { makeRecord, recordEvaluation, recordedEvaluations, replay, runMatch } from "./web/bridget-records.mjs";
 import { proveWinInTwo, solve, verifyWinInTwo } from "./web/bridget-solver.mjs";
 import { solveDfpn } from "./web/bridget-dfpn.mjs";
 import { createProtocol } from "./web/bridget-protocol.mjs";
-import { createWasmEngine } from "./web/bridget-wasm.mjs";
+import { WASM_SEARCH_LIMITS, createWasmEngine } from "./web/bridget-wasm.mjs";
 
 async function gameFile(filename) {
   return JSON.parse(await readFile(new URL("./web/games/" + filename + ".json", import.meta.url), "utf8"));
@@ -286,6 +286,24 @@ test("compiled Wasm matches the browser rules and finds the same fixed-budget mo
     else assert.ok(Number.isFinite(actual.score) && Math.abs(actual.score - expected.score) < 1e-9);
   }
   assert.equal(engine.chooseMove(paper.game, { ...options, nodes: 2500, depth: 7 }).move.token, "L@e1.1,f1.1,f1.2,f1.3");
+});
+
+test("very deep gives both backends ten times the deep search budget", async () => {
+  const deep = SEARCH_LEVELS.deep;
+  const veryDeep = SEARCH_LEVELS["very-deep"];
+  const deepWasm = WASM_SEARCH_LIMITS.deep;
+  const veryDeepWasm = WASM_SEARCH_LIMITS["very-deep"];
+  assert.equal(veryDeep.movetime, 10 * deep.movetime);
+  assert.equal(veryDeep.nodes, 10 * deep.nodes);
+  assert.equal(veryDeepWasm.nodes, 10 * deepWasm.nodes);
+  assert.ok(veryDeep.depth > deep.depth && veryDeepWasm.depth > deepWasm.depth);
+
+  const engine = await createWasmEngine(await readFile(new URL("./web/engines/bridget-engine.wasm", import.meta.url)), () => 0);
+  const game = newGame();
+  const ordinary = engine.chooseMove(game, { ...deep, ...deepWasm });
+  const extended = engine.chooseMove(game, { ...veryDeep, ...veryDeepWasm });
+  assert.ok(extended.depth > ordinary.depth);
+  assert.ok(extended.nodes > ordinary.nodes && extended.nodes <= veryDeepWasm.nodes);
 });
 
 test("text protocol rejects illegal and out-of-turn moves and consumes a generated move", () => {

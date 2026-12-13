@@ -9,6 +9,7 @@ export const WASM_SEARCH_LIMITS = Object.freeze({
   fast: Object.freeze({ nodes: 600, depth: 4 }),
   standard: Object.freeze({ nodes: 3600, depth: 6 }),
   deep: Object.freeze({ nodes: 16000, depth: 9 }),
+  "very-deep": Object.freeze({ nodes: 160000, depth: 16 }),
 });
 
 function catalogHash() {
