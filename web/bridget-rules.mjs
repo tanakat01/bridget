@@ -1,5 +1,6 @@
 // GPCC 2026 Bridget. The only public move identifiers are the tokens in the log.
 export const RULES_ID = "gpcc-2026";
+export const MAX_PLIES = 56;
 export const BLACK = 1;
 export const WHITE = 2;
 export const PASS = Object.freeze({ id: 0, token: "pass" });

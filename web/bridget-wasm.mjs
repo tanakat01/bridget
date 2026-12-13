@@ -9,7 +9,6 @@ export const WASM_SEARCH_LIMITS = Object.freeze({
   fast: Object.freeze({ nodes: 600, depth: 4 }),
   standard: Object.freeze({ nodes: 3600, depth: 6 }),
   deep: Object.freeze({ nodes: 16000, depth: 9 }),
-  "very-deep": Object.freeze({ nodes: 160000, depth: 16 }),
 });
 
 function catalogHash() {
@@ -36,10 +35,15 @@ export async function createWasmEngine(bytes, now = () => globalThis.performance
   }
 
   return {
-    chooseMove(game, { nodes = 450, movetime = Infinity, width = 14, depth = 5, weights = DEFAULT_WEIGHTS } = {}) {
+    chooseMove(game, {
+      nodes = 450, movetime = Infinity, width = 14, depth = 5, weights = DEFAULT_WEIGHTS,
+      searchToDeadline = false, preferredMove,
+    } = {}) {
       if (game.outcome) return { move: null, nodes: 0, depth: 0 };
       setPosition(game);
-      const id = wasm.bridget_search(Math.min(nodes, MAX_NODES), movetime, width, depth, ...weights);
+      const id = searchToDeadline
+        ? wasm.bridget_search_timed(movetime, width, preferredMove?.id ?? -1, ...weights)
+        : wasm.bridget_search(Math.min(nodes, MAX_NODES), movetime, width, depth, ...weights);
       const move = moveFromId(id);
       if (!move) throw new Error("Wasm engine returned no legal move");
       playMove(game, move);

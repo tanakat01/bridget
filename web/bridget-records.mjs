@@ -1,5 +1,5 @@
 import {
-  BLACK, RULES_ID, applyLegalMove, colorName, legalMoves, newGame,
+  BLACK, MAX_PLIES, RULES_ID, applyLegalMove, colorName, legalMoves, newGame,
   parseMove, playMove,
 } from "./bridget-rules.mjs";
 import { ENGINE_VERSION, WIN, chooseMove, seededRandom } from "./bridget-ai.mjs";
@@ -23,7 +23,7 @@ export function recordResult(game) {
 function validEvaluation(entry) {
   return Number.isFinite(entry?.score) && Math.abs(entry.score) <= WIN
     && (entry.source === "search" || entry.source === "opening-book")
-    && Number.isInteger(entry.depth) && entry.depth >= 0 && entry.depth <= 28;
+    && Number.isInteger(entry.depth) && entry.depth >= 0 && entry.depth <= MAX_PLIES;
 }
 
 export function recordEvaluation(analysis, turn) {
@@ -47,7 +47,7 @@ export function replay(record) {
   if (record?.format !== RECORD_FORMAT || record.version !== RECORD_VERSION || record.rules !== RULES_ID) {
     throw new Error("unsupported BRIDGET record format, version or rules");
   }
-  if (!Array.isArray(record.moves) || record.moves.length > 56) throw new Error("invalid move list");
+  if (!Array.isArray(record.moves) || record.moves.length > MAX_PLIES) throw new Error("invalid move list");
   const positions = [newGame()];
   const moves = [];
   for (const [index, token] of record.moves.entries()) {

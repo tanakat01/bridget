@@ -10,11 +10,12 @@ export const FEATURE_NAMES = Object.freeze([
   "connection distance", "edge occupancy", "permanently secure cells", "coverage", "center", "L reserve",
 ]);
 export const DEFAULT_WEIGHTS = Object.freeze([35, 3, 5, 1, 1, 4]);
+const TIMED_MOVE_CACHE_LIMIT = 262_144;
 export const SEARCH_LEVELS = Object.freeze({
   fast: Object.freeze({ nodes: 90, movetime: 500, depth: 3, width: 8 }),
   standard: Object.freeze({ nodes: 450, movetime: 1600, depth: 5, width: 14 }),
   deep: Object.freeze({ nodes: 2500, movetime: 5500, depth: 7, width: 22 }),
-  "very-deep": Object.freeze({ nodes: 25000, movetime: 55000, depth: 12, width: 22 }),
+  "very-deep": Object.freeze({ movetime: 55000, width: 22, searchToDeadline: true }),
 });
 
 const CELL_CENTER = Array.from({ length: 64 }, (_, cell) => {
@@ -211,8 +212,9 @@ function defensesAgainstExistingThreats(game, moves) {
 export function chooseMove(game, options = {}) {
   const {
     nodes = 450, movetime = Infinity, width = 14, depth = 5, weights = DEFAULT_WEIGHTS,
-    phaseWeights, routeBias = 0,
+    phaseWeights, routeBias = 0, searchToDeadline = false, preferredMove,
   } = options;
+  if (searchToDeadline && (!Number.isFinite(movetime) || movetime < 0)) throw new Error("invalid search deadline");
   if (game.outcome) return { move: null, nodes: 0, depth: 0, score: terminalScore(game) };
   const clock = options.clock ?? (() => globalThis.performance?.now() ?? Date.now());
   const started = clock();
@@ -224,15 +226,17 @@ export function chooseMove(game, options = {}) {
 
   const table = new Map();
   let visited = 0;
-  const exhausted = () => visited >= nodes || clock() >= deadline;
+  const nodeLimit = searchToDeadline ? Infinity : nodes;
+  const maxDepth = searchToDeadline ? game.hands.reduce((plies, count) => plies + 2 * count, 0) : depth;
+  const exhausted = () => visited >= nodeLimit || clock() >= deadline;
   const weightsAt = (state) => phaseWeights ? phaseWeightsAt(state, phaseWeights) : weights;
   const evaluateState = (state) => evaluate(state, weightsAt(state));
   const rank = (state, candidates, max, preferred) => (
     rankMoves(state, candidates, max, weightsAt(state), evaluateState, routeBias, preferred)
   );
-  if (options.tactics !== false && nodes >= 1500 && game.ply >= 8 && connectionCost(game, game.turn) <= 4) {
+  if (options.tactics !== false && nodeLimit >= 1500 && game.ply >= 8 && connectionCost(game, game.turn) <= 4) {
     const tactical = proveWinInTwo(game, {
-      nodes: Math.min(2000, Math.floor(nodes * 0.7)),
+      nodes: Math.min(2000, Math.floor(nodeLimit * 0.7)),
       movetime: Math.min(450, movetime * 0.4),
       clock,
     });
@@ -244,7 +248,7 @@ export function chooseMove(game, options = {}) {
   }
   const defenses = defensesAgainstExistingThreats(game, moves);
   if (defenses.length === 0) return { move: moves[0], nodes: visited, depth: 2, score: -WIN, proven: true };
-  const root = rank(game, defenses, width);
+  const root = rank(game, defenses, width, defenses.includes(preferredMove) ? preferredMove : undefined);
   let principal = root[0].move;
   let score = null;
   let completedDepth = 0;
@@ -289,11 +293,11 @@ export function chooseMove(game, options = {}) {
         }
       }
     }
-    table.set(key, bestMove.id);
+    if (!searchToDeadline || table.size < TIMED_MOVE_CACHE_LIMIT || old !== undefined) table.set(key, bestMove.id);
     return best;
   }
 
-  for (let horizon = 1; horizon <= depth && !exhausted(); horizon++) {
+  for (let horizon = 1; horizon <= maxDepth && !exhausted(); horizon++) {
     root.sort((a, b) => Number(b.move === principal) - Number(a.move === principal));
     let best = -Infinity;
     let candidate = principal;
@@ -319,7 +323,7 @@ export function chooseMove(game, options = {}) {
     principal = candidate;
     score = best;
     completedDepth = horizon;
-    if (Math.abs(best) === WIN) break;
+    if (!searchToDeadline && Math.abs(best) === WIN) break;
   }
 
   // If every shortlisted move permits mate in one, look for a defense outside the shortlist.

@@ -30,9 +30,9 @@ The browser runs the bundled Rust/WebAssembly engine in a Web Worker and falls b
 
 The chart below the board shows the AI's evaluation when it chose each move. Positive values favor Black and negative values favor White. Outlined bars show opening-book scores. Markers at the top or bottom indicate the engine's win score. Human moves and unscored moves leave gaps. Saved JSON records include the scores, and selecting a move on the chart seeks to that move during replay.
 
-探索の「特に長い」は、1手の時間上限が55秒、Rust/Wasm版の探索上限が160,000ノード・16手読みです。「長い」の時間・ノード上限の10倍です。AIが先にノード数や深さの上限に達したり、勝ち筋を見つけたりした場合は早く着手します。
+探索の「特に長い」は、1手につき約55秒を使って読みを深めます。残り駒で可能な手数まで探索し、時間切れの際は最後まで読み切った深さの結果を使います。定跡の手は先に調べる候補として使います。合法手が1つだけの場合や、探索とは別の全応手確認で短い勝ち筋が証明できた場合は早く着手します。思考中は対局画面に経過秒数が表示されます。
 
-Very deep allows up to 55 seconds per move. The Rust/Wasm engine can search up to 160,000 nodes and 16 plies. The time and node limits are ten times those of Deep. The AI may return earlier if it reaches another search limit or finds a winning line.
+Very deep searches for about 55 seconds per move. It deepens the search up to the possible moves left in the game and uses the last fully completed depth when time runs out. A book move is tried first as a candidate. The AI can play sooner when it has only one legal move or verifies a short forced win against every reply. The game displays elapsed time during the search.
 
 ## GitHub Pagesで公開 / Deploy to GitHub Pages
 

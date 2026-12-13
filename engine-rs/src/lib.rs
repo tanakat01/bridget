@@ -7,8 +7,8 @@ mod search;
 mod wasm {
     use std::cell::Cell;
 
-    use crate::board::{perft, Catalog, State, CATALOG_BYTES, INPUT_BYTES};
-    use crate::search::{choose, Options, Result};
+    use crate::board::{perft, Catalog, MoveId, State, CATALOG_BYTES, INPUT_BYTES};
+    use crate::search::{choose, Limits, Options, Result};
 
     #[link(wasm_import_module = "env")]
     extern "C" {
@@ -53,12 +53,47 @@ mod wasm {
         w4: f64,
         w5: f64,
     ) -> i32 {
-        let weights = [w0, w1, w2, w3, w4, w5];
-        if !(1..=512).contains(&width)
-            || !(1..=28).contains(&depth)
-            || millis.is_nan()
-            || millis < 0.0
-            || !weights.iter().all(|weight| weight.is_finite())
+        if !(1..=28).contains(&depth) {
+            return -1;
+        }
+        run_search(Options {
+            limits: Limits::Bounded { nodes, depth },
+            millis,
+            width: width as usize,
+            weights: [w0, w1, w2, w3, w4, w5],
+        })
+    }
+
+    #[no_mangle]
+    pub extern "C" fn bridget_search_timed(
+        millis: f64,
+        width: u32,
+        preferred: i32,
+        w0: f64,
+        w1: f64,
+        w2: f64,
+        w3: f64,
+        w4: f64,
+        w5: f64,
+    ) -> i32 {
+        if !millis.is_finite() {
+            return -1;
+        }
+        run_search(Options {
+            limits: Limits::Timed {
+                preferred: MoveId::try_from(preferred).ok(),
+            },
+            millis,
+            width: width as usize,
+            weights: [w0, w1, w2, w3, w4, w5],
+        })
+    }
+
+    fn run_search(options: Options) -> i32 {
+        if !(1..=512).contains(&options.width)
+            || options.millis.is_nan()
+            || options.millis < 0.0
+            || !options.weights.iter().all(|weight| weight.is_finite())
         {
             return -1;
         }
@@ -66,13 +101,6 @@ mod wasm {
             INPUT.with(|input| {
                 let Some(game) = State::from_bytes(&input.get(), catalog) else {
                     return Result::default();
-                };
-                let options = Options {
-                    nodes,
-                    millis,
-                    width: width as usize,
-                    depth,
-                    weights,
                 };
                 // The host clock only reads performance.now() and does not mutate WASM memory.
                 choose(&game, catalog, options, || unsafe { now_ms() })
@@ -113,8 +141,10 @@ mod wasm {
 
 #[cfg(test)]
 mod tests {
+    use std::cell::Cell;
+
     use crate::board::{bridges, perft, Catalog, State, INPUT_BYTES};
-    use crate::search::{choose, Options};
+    use crate::search::{choose, Limits, Options};
 
     fn initial(catalog: &Catalog) -> State {
         let mut bytes = [0u8; INPUT_BYTES];
@@ -144,10 +174,12 @@ mod tests {
         let game = initial(&catalog);
         for millis in [0.0, f64::INFINITY] {
             let options = Options {
-                nodes: 90,
+                limits: Limits::Bounded {
+                    nodes: 90,
+                    depth: 5,
+                },
                 millis,
                 width: 18,
-                depth: 5,
                 weights: [35.0, 3.0, 5.0, 1.0, 1.0, 4.0],
             };
             let result = choose(&game, &catalog, options, || 0.0);
@@ -156,5 +188,24 @@ mod tests {
             assert_eq!(result.depth == 0, millis == 0.0);
             assert_eq!(result.score.is_none(), millis == 0.0);
         }
+    }
+
+    #[test]
+    fn timed_search_uses_the_deadline() {
+        let catalog = Catalog::new();
+        let game = initial(&catalog);
+        let clock = Cell::new(0.0);
+        let options = Options {
+            limits: Limits::Timed { preferred: None },
+            millis: 700.0,
+            width: 18,
+            weights: [35.0, 3.0, 5.0, 1.0, 1.0, 4.0],
+        };
+        let result = choose(&game, &catalog, options, || {
+            clock.replace(clock.get() + 1.0)
+        });
+        assert!(clock.get() >= 700.0);
+        assert!(result.depth > 1);
+        assert!(game.legal_moves(&catalog).contains(&result.best.unwrap()));
     }
 }

@@ -21,6 +21,7 @@ const messages = {
   turn: ["第{ply}手 ・ {side}の手番", "Move {ply} · {side} to play"],
   humanTurn: ["第{ply}手 ・ あなた（{side}）の手番", "Move {ply} · Your turn ({side})"],
   aiTurn: ["第{ply}手 ・ AI（{side}）が思考中", "Move {ply} · {side} AI is thinking"],
+  elapsed: [" ・ {seconds}秒経過", " · {seconds}s elapsed"],
   paused: ["AI対局を一時停止中", "AI game paused"],
   pause: ["一時停止", "Pause"],
   resume: ["対局を再開", "Resume game"],

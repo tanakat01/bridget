@@ -5,12 +5,18 @@ use crate::board::{
 };
 
 const WIN: f64 = 20_000.0;
+const TIMED_MOVE_CACHE_LIMIT: usize = 262_144;
+
+#[derive(Clone, Copy)]
+pub(crate) enum Limits {
+    Bounded { nodes: u32, depth: u32 },
+    Timed { preferred: Option<MoveId> },
+}
 
 pub(crate) struct Options {
-    pub(crate) nodes: u32,
+    pub(crate) limits: Limits,
     pub(crate) millis: f64,
     pub(crate) width: usize,
-    pub(crate) depth: u32,
     pub(crate) weights: [f64; 6],
 }
 
@@ -204,13 +210,14 @@ struct Search<'a, F> {
     options: Options,
     now: F,
     deadline: f64,
+    node_limit: u32,
     nodes: u32,
     previous: HashMap<PositionKey, MoveId>,
 }
 
 impl<F: Fn() -> f64> Search<'_, F> {
     fn exhausted(&self) -> bool {
-        self.nodes >= self.options.nodes || (self.now)() >= self.deadline
+        self.nodes >= self.node_limit || (self.now)() >= self.deadline
     }
 
     fn rank(
@@ -282,7 +289,7 @@ impl<F: Fn() -> f64> Search<'_, F> {
 
     fn win_in_two(&mut self, game: &State, moves: &[MoveId]) -> Option<MoveId> {
         let deadline = (self.now)() + (self.options.millis * 0.4).min(450.0);
-        let budget = (f64::from(self.options.nodes) * 0.7).min(2000.0) as u32;
+        let budget = (f64::from(self.node_limit) * 0.7).min(2000.0) as u32;
         let timed_out = |nodes| nodes >= budget || (self.now)() >= deadline;
         let mover = game.board.turn;
         'placement: for &id in moves {
@@ -369,7 +376,12 @@ impl<F: Fn() -> f64> Search<'_, F> {
                 }
             }
         }
-        self.previous.insert(game.board, best_move);
+        if !matches!(self.options.limits, Limits::Timed { .. })
+            || self.previous.len() < TIMED_MOVE_CACHE_LIMIT
+            || previous.is_some()
+        {
+            self.previous.insert(game.board, best_move);
+        }
         Some(best)
     }
 }
@@ -381,11 +393,21 @@ pub(crate) fn choose(
     now: impl Fn() -> f64,
 ) -> Result {
     let deadline = now() + options.millis;
+    let timed = matches!(options.limits, Limits::Timed { .. });
+    let (node_limit, max_depth, preferred) = match options.limits {
+        Limits::Bounded { nodes, depth } => (nodes, depth, None),
+        Limits::Timed { preferred } => {
+            // Each pair of turns must place at least one piece before the game ends.
+            let remaining: u32 = game.board.stock.iter().map(|&count| u32::from(count)).sum();
+            (u32::MAX, 2 * remaining, preferred)
+        }
+    };
     let mut search = Search {
         catalog,
         options,
         now,
         deadline,
+        node_limit,
         nodes: 0,
         previous: HashMap::new(),
     };
@@ -404,8 +426,7 @@ pub(crate) fn choose(
             score: Some(WIN),
         };
     }
-    if search.options.nodes >= 1500 && game.ply >= 8 && connection_cost(game, game.board.turn) <= 4
-    {
+    if node_limit >= 1500 && game.ply >= 8 && connection_cost(game, game.board.turn) <= 4 {
         if let Some(id) = search.win_in_two(game, &moves) {
             return Result {
                 best: Some(id),
@@ -425,11 +446,11 @@ pub(crate) fn choose(
             score: Some(-WIN),
         };
     }
-    let mut root = search.rank(game, &moves, search.options.width, None);
+    let mut root = search.rank(game, &moves, search.options.width, preferred);
     let mut principal = root[0].id;
     let mut score = None;
     let mut completed_depth = 0;
-    for horizon in 1..=search.options.depth {
+    for horizon in 1..=max_depth {
         if search.exhausted() {
             break;
         }
@@ -462,7 +483,8 @@ pub(crate) fn choose(
         principal = candidate;
         score = Some(best);
         completed_depth = horizon;
-        if best.abs() == WIN {
+        // A win score from the width-limited search is provisional at greater depths.
+        if !timed && best.abs() == WIN {
             break;
         }
     }

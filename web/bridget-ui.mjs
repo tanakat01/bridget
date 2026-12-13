@@ -63,6 +63,7 @@ let orientation = 0;
 let aiWorker = null;
 let aiBusy = false;
 let pendingTimer = null;
+let thinkingTimer = null;
 let requestId = 0;
 let pause = false;
 let workerError = null;
@@ -367,6 +368,24 @@ function stopAi() {
   aiBusy = false;
   clearTimeout(pendingTimer);
   pendingTimer = null;
+  stopThinkingClock();
+}
+
+function startThinkingClock() {
+  const elapsed = byId("thinking-elapsed");
+  const start = performance.now();
+  const update = () => {
+    elapsed.textContent = t("elapsed", { seconds: Math.floor((performance.now() - start) / 1000) });
+  };
+  elapsed.hidden = false;
+  update();
+  thinkingTimer = setInterval(update, 1000);
+}
+
+function stopThinkingClock() {
+  clearInterval(thinkingTimer);
+  thinkingTimer = null;
+  byId("thinking-elapsed").hidden = true;
 }
 
 function aiFailed(message) {
@@ -394,7 +413,9 @@ function deferAi() {
     try {
       const id = ++requestId;
       const worker = aiWorker ??= new Worker("./bridget-worker.mjs", { type: "module" });
+      const level = seatLevel(game.turn);
       aiBusy = true;
+      if (SEARCH_LEVELS[level].searchToDeadline) startThinkingClock();
       worker.onmessage = ({ data }) => {
         if (data.id !== requestId) return;
         if (data.error) {
@@ -402,6 +423,7 @@ function deferAi() {
           return;
         }
         aiBusy = false;
+        stopThinkingClock();
         try {
           const move = parseMove(data.token);
           lastAi = data;
@@ -414,7 +436,7 @@ function deferAi() {
         if (id === requestId) aiFailed(event.message);
       };
       worker.postMessage({
-        id, moves: gameRecord.moves, level: seatLevel(game.turn),
+        id, moves: gameRecord.moves, level,
         model: gameRecord.settings?.aiModel ?? REFERENCE_MODEL_ID,
         openingBook: config.mode === "ai" ? gameRecord.settings?.openingBook : undefined,
         seed: gameRecord.seed,

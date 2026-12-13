@@ -20,20 +20,22 @@ self.onmessage = async ({ data }) => {
     const preset = SEARCH_LEVELS[data.level];
     const model = data.model ?? BROWSER_MODEL_ID;
     const { game } = replay({ ...makeRecord(), moves: data.moves });
+    let preferredMove;
     if (model === BROWSER_MODEL_ID && data.openingBook === OPENING_BOOK_ID && game.ply < BOOK_PLIES) {
       openingBook ??= loadOpeningBook().catch(() => null);
       const choice = openingBookChoice(await openingBook, game, data.seed);
-      if (choice) {
+      if (choice && !preset.searchToDeadline) {
         const { move, score, depth } = choice;
         self.postMessage({ id: data.id, token: move.token, score, depth, backend: "opening-book" });
         return;
       }
+      preferredMove = choice?.move;
     }
     let options = preset;
     if (model === BROWSER_MODEL_ID) {
       defaultModel ??= loadDefaultModel();
       const { width, ...evaluation } = await defaultModel;
-      options = { ...preset, ...evaluation, width: data.level === "standard" ? width : preset.width };
+      options = { ...preset, ...evaluation, preferredMove, width: data.level === "standard" ? width : preset.width };
     } else if (model !== REFERENCE_MODEL_ID) {
       throw new Error("unknown browser AI model");
     }
@@ -43,8 +45,8 @@ self.onmessage = async ({ data }) => {
       const engine = await wasmEngine;
       if (engine) {
         try {
-          const limits = model === BROWSER_MODEL_ID ? WASM_SEARCH_LIMITS[data.level] : {};
-          result = engine.chooseMove(game, { ...options, ...limits });
+          const limits = model === BROWSER_MODEL_ID && WASM_SEARCH_LIMITS[data.level];
+          result = engine.chooseMove(game, limits ? { ...options, ...limits } : options);
         } catch {
           wasmEngine = Promise.resolve(null);
         }
