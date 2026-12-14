@@ -281,6 +281,34 @@ span.piece-tile strong { font-size: 14px; }
 .move-list button { width: 100%; border: 0; background: none; text-align: left; padding: 7px 4px; font-size: 12px; border-radius: 5px; }
 .move-list button:hover, .move-list [aria-current="step"] { background: #e2edd9; }
 
+.study-panel-content { padding: 17px; }
+.study-controls { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
+.study-candidates { border-collapse: collapse; width: 100%; }
+.study-candidates caption { caption-side: bottom; text-align: left; margin-top: 8px; color: var(--muted); font-size: 12px; }
+.study-candidates th {
+  padding: 5px 3px;
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+.study-candidates th, .study-candidates td { border-bottom: 1px solid var(--line); text-align: right; }
+.study-candidates td { padding: 3px; font-size: 12px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.study-candidates th:first-child, .study-candidates td:first-child { text-align: left; padding-inline-start: 0; width: 100%; }
+.study-candidates button {
+  background: none;
+  border: 0;
+  border-radius: 5px;
+  min-height: 40px;
+  width: 100%;
+  padding: 5px;
+  color: var(--accent);
+  font-weight: 650;
+  white-space: normal;
+  text-align: left;
+}
+.study-candidates button:hover, .study-candidates button:focus-visible { background: #e2edd9; }
+
 .guide { max-width: 1060px; margin: auto; padding: clamp(24px, 4vw, 50px) 22px 42px; }
 .guide-play-links { align-self: center; margin-left: auto; gap: 16px; font-size: 14px; }
 .guide-columns { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 18px; margin: 20px 0; }
@@ -299,12 +327,12 @@ span.piece-tile strong { font-size: 14px; }
 }
 @media (max-width: 460px) {
   .header-inner { gap: 10px; padding-inline: 13px; }
+  .play-header { flex-wrap: wrap; row-gap: 0; padding-top: 8px; }
+  .play-header nav { order: 1; flex-basis: 100%; min-height: 42px; }
   .tab { min-width: 46px; }
   .wordmark { font-size: 21px; }
 }
 @media (max-width: 380px) {
-  .play-header { flex-wrap: wrap; row-gap: 0; padding-top: 8px; }
-  .play-header nav { order: 1; flex-basis: 100%; min-height: 42px; }
   .layout { padding-inline: 13px; }
   .board-frame { --axis: 19px; padding-right: 10px; }
 }

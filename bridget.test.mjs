@@ -6,13 +6,13 @@ import {
   legalMoves, newGame, parseMove, perft, playMove, positionKey, transformMove, winningPath, winningPlacement,
 } from "./web/bridget-rules.mjs";
 import { SEARCH_LEVELS, TEMPO_FEATURE_NAMES, WIN, chooseMove, evaluate, features, fitWeights, tempoFeatures } from "./web/bridget-ai.mjs";
-import { BOOK_PLIES, BOOK_SCORE_GAP, OPENING_BOOK_ID, bookPositionKey, openingBookChoice, readBookPosition } from "./web/bridget-book.mjs";
+import { BOOK_PLIES, BOOK_SCORE_GAP, OPENING_BOOK_ID, bookPosition, bookPositionKey, openingBookChoice, readBookPosition } from "./web/bridget-book.mjs";
 import { BROWSER_MODEL_ID, modelOptions } from "./web/bridget-model.mjs";
 import { makeRecord, recordEvaluation, recordedEvaluations, replay, runMatch } from "./web/bridget-records.mjs";
 import { proveWinInTwo, solve, verifyWinInTwo } from "./web/bridget-solver.mjs";
 import { solveDfpn } from "./web/bridget-dfpn.mjs";
 import { createProtocol } from "./web/bridget-protocol.mjs";
-import { STUDY_BOOK_ID, STUDY_PIECES, studyBookChoice, studyShard } from "./web/bridget-study-book.mjs";
+import { STUDY_BOOK_ID, STUDY_PIECES, studyBookChoice, studyContinuations, studyShard } from "./web/bridget-study-book.mjs";
 import { createWasmEngine } from "./web/bridget-wasm.mjs";
 
 async function gameFile(filename) {
@@ -98,6 +98,13 @@ test("the long-search book retains search scores and maps deep entries to any bo
   const choice = studyBookChoice(shards[0].positions, initial);
   assert.equal(choice.depth, 9);
   assert.equal(choice.score, 34.97);
+  const candidates = studyContinuations(shards[0].positions, initial);
+  assert.equal(candidates.length, 6);
+  assert.equal(candidates[0].move, choice.move);
+  assert.equal(candidates[0].score, 34.97);
+  assert.equal(candidates[0].rank, 50.191);
+  assert.ok(candidates.every(({ rank }, i) => i === 0 || rank <= candidates[i - 1].rank));
+  assert.ok(candidates.every(({ position }) => position.ply === 1));
 
   const prefix = ["O@c3.1,c3.2,d3.1,d3.2", "T@e3.1,e4.1,e4.2,e5.1", "L@e4.3,f4.1,f4.2,f4.3",
     "L@c3.3,c4.1,c4.2,c4.3", "T@b2.1,c2.1,c2.2,d2.1", "L@c1.1,c1.2,c1.3,c2.3"].map(parseMove);
@@ -110,11 +117,14 @@ test("the long-search book retains search scores and maps deep entries to any bo
   assert.equal(base.score, alternate.score);
   assert.equal(base.depth, alternate.depth);
   assert.equal(positionKey(playMove(position, base.move), true), positionKey(playMove(rotated, alternate.move), true));
+  const continuations = (game) => studyContinuations(shard, game).map(({ position, rank }) => [bookPositionKey(position), rank]);
+  assert.deepEqual(continuations(position), continuations(rotated));
 
   const uncovered = legalMoves(initial).map((move) => playMove(initial, move)).find((child) =>
     !Object.hasOwn(shards[1].positions, bookPositionKey(child)));
   assert.ok(uncovered);
   assert.equal(studyBookChoice(shards[1].positions, uncovered), null);
+  assert.deepEqual(studyContinuations(shards[1].positions, uncovered), []);
 });
 
 test("game annotations use Black's perspective and preserve unscored moves", async () => {
@@ -202,6 +212,11 @@ test("forced pass consumes no piece and the next turn can regain a legal move", 
   assert.deepEqual(legalMoves(real.positions[index]), [PASS]);
   assert.deepEqual(real.positions[index].hands, real.positions[index + 1].hands);
   assert.notEqual(real.positions[index].turn, real.positions[index + 1].turn);
+  const { key, symmetry } = bookPosition(real.positions[index + 1]);
+  const recorded = transformMove(real.moves[index + 1], symmetry);
+  assert.deepEqual(studyContinuations({ [key]: [1, [recorded.id, 10, 10]] }, real.positions[index]),
+    [{ move: PASS, position: real.positions[index + 1] }]);
+  assert.deepEqual(studyContinuations({}, real.positions[index]), []);
 
   // A constructed position isolates the effect of an opponent adding support.
   const game = newGame();

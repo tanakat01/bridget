@@ -21,6 +21,7 @@ python3 -m http.server 8000 --bind 127.0.0.1 --directory web
 - **人間対AI / Human vs AI** — 駒を選び、盤の緑の点を押します。左右のボタンで向きを選び、「この向きで置く」で着手します。盤の数字は各列の高さです。 Pick a piece, select a green marker, use the arrows to choose an orientation, and select **Place piece**. The numbers show column heights.
 - **AI対AI / AI vs AI** — 序盤は定跡から選びます。黒と白に異なる探索の長さを指定でき、対局を一時停止したり、途中の棋譜を保存したりできます。 The opening book varies the first moves. Set either AI's search level, pause the game, or save the game in progress.
 - **棋譜 / Replay** — 現在の対局、AI対局例、論文の局面、読み込んだJSONを1手ずつ再生できます。「立体」で積み重なりを確認できます。 Step through the current game, a sample game, the research example or an imported JSON record. Select **3D** to inspect the stacked pieces.
+- **定跡 / Book** — 長時間探索の定跡から候補手を選び、盤上で先の局面を確認できます。「1手戻る」や着手一覧から分岐を選び直せます。探索値は定跡作成時の値、伝播値は子局面の評価を反映した値で、どちらも黒視点です。 Choose a candidate from the long-search book to advance the board. Go back or select a move in the line to explore a different branch. Search scores come from the original analysis. Backed-up scores incorporate later positions. Both use Black's perspective.
 
 AIはブラウザのWeb Worker内で動きます。同梱のRust/WebAssemblyエンジンを使い、Wasmを読み込めない場合はJavaScript版に切り替わります。
 

@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="color-scheme" content="light">
-  <meta name="description" content="立体連結ゲーム BRIDGET。GPCC 2026年版でAIと対局し、棋譜を再生できます。">
+  <meta name="description" content="立体連結ゲーム BRIDGET。GPCC 2026年版でAIと対局し、棋譜や定跡を調べられます。">
   <link rel="stylesheet" href="./bridget.css">
   <title>BRIDGET 対局と棋譜</title>
 </head>
@@ -15,6 +15,7 @@
       <nav aria-label="モード" data-en-label="Mode">
         <button type="button" class="tab" id="play-tab" aria-pressed="true" data-en="Play">対局</button>
         <button type="button" class="tab" id="replay-tab" aria-pressed="false" data-en="Replay">棋譜</button>
+        <button type="button" class="tab" id="study-tab" aria-pressed="false" aria-controls="study-panel" data-en="Book">定跡</button>
       </nav>
       <div class="header-links">
         <a href="./guide.html" data-en="Guide">遊び方</a>
@@ -73,7 +74,7 @@
       </section>
     </section>
 
-    <aside class="side" aria-label="対局の操作" data-en-label="Game controls">
+    <aside class="side" aria-label="操作" data-en-label="Controls">
       <section class="panel" id="play-panel">
         <div class="score-row">
           <div>
@@ -159,6 +160,28 @@
           </div>
         </div>
         <ol id="move-list" class="move-list" aria-label="着手一覧" data-en-label="Move list"></ol>
+      </section>
+
+      <section class="panel" id="study-panel" aria-labelledby="study-title" hidden>
+        <div class="study-panel-content">
+          <h2 id="study-title" data-en="Long-search book">長時間探索の定跡</h2>
+          <div class="study-controls">
+            <button type="button" class="quiet" id="study-back" data-en="Previous move">1手戻る</button>
+            <button type="button" class="quiet" id="study-start" data-en="Initial position">初期局面に戻る</button>
+          </div>
+          <p id="study-status" class="hint" role="status" tabindex="-1"></p>
+          <button type="button" class="quiet" id="study-retry" data-en="Retry" hidden>再試行</button>
+          <table id="study-candidates" class="study-candidates" aria-labelledby="study-title" aria-describedby="study-score-key" hidden>
+            <caption id="study-score-key" data-en="Positive favors Black. Negative favors White.">プラスは黒有利、マイナスは白有利。</caption>
+            <thead><tr>
+              <th scope="col" data-en="Candidate">候補手</th>
+              <th scope="col" data-en="Search">探索値</th>
+              <th scope="col" data-en="Backed up">伝播値</th>
+            </tr></thead>
+            <tbody></tbody>
+          </table>
+        </div>
+        <ol id="study-line" class="move-list" aria-label="選んだ手順" data-en-label="Selected line" hidden></ol>
       </section>
     </aside>
   </main>

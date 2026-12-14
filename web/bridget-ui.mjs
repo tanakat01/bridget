@@ -8,6 +8,7 @@ import { translate } from "./bridget-language.mjs";
 import { BROWSER_MODEL_ID, REFERENCE_MODEL_ID } from "./bridget-model.mjs";
 import { makeRecord, recordEvaluation, recordResult, recordedEvaluations, replay } from "./bridget-records.mjs";
 import { STUDY_BOOK_ID } from "./bridget-study-book.mjs";
+import { createStudyView } from "./bridget-study-view.mjs";
 import { paintProjection } from "./bridget-projection.mjs";
 
 const byId = (id) => document.getElementById(id);
@@ -75,6 +76,7 @@ let replayIndex = 0;
 let openedRecord = false;
 let loadRevision = 0;
 let liveEvaluationPly = null;
+const renderStudy = createStudyView(byId("study-panel"), t, render);
 
 const renderEvaluation = createEvaluationChart(byId("evaluation-panel"), (ply) => {
   if (mode === "replay") {
@@ -242,14 +244,14 @@ function seatLevel(color) {
   return config.mode === "ai" && color === WHITE ? config.whiteLevel : config.level;
 }
 
-function status(position, isReplay) {
+function status(position, reviewing) {
   if (position.outcome) {
     const { winner, reason } = position.outcome;
     const result = winner === 0 ? t("draw") : t("win", { side: playerName(winner) });
     return result + " · " + t(reason === "bridge" ? "bridge" : "stalemate");
   }
   const turn = { ply: position.ply + 1, side: playerName(position.turn) };
-  if (isReplay) return t("turn", turn);
+  if (reviewing) return t("turn", turn);
   if (workerError) return t("aiError");
   if (pause) return t("paused");
   return t(humanTurn() ? "humanTurn" : "aiTurn", turn);
@@ -349,17 +351,28 @@ function renderReplay() {
 }
 
 function render() {
-  const isReplay = mode === "replay";
-  byId("play-tab").setAttribute("aria-pressed", String(!isReplay));
-  byId("replay-tab").setAttribute("aria-pressed", String(isReplay));
-  byId("play-panel").hidden = isReplay;
-  byId("replay-panel").hidden = !isReplay;
-  if (isReplay) renderReplay();
-  else renderPlay();
-  renderEvaluation(isReplay ? currentRecord : gameRecord, isReplay ? replayIndex : liveEvaluationPly, language);
-  const position = isReplay ? replayData.positions[replayIndex] : game;
-  byId("game-status").textContent = status(position, isReplay);
-  byId("download").disabled = !(isReplay ? currentRecord.moves : gameRecord.moves).length;
+  for (const view of ["play", "replay", "study"]) {
+    byId(view + "-tab").setAttribute("aria-pressed", String(mode === view));
+    byId(view + "-panel").hidden = mode !== view;
+  }
+  const isStudy = mode === "study";
+  byId("download").hidden = isStudy;
+  byId("evaluation-panel").hidden = isStudy;
+  if (isStudy) {
+    byId("game-title").textContent = t("studyGame");
+    const { position, moves } = renderStudy(language);
+    drawBoard(position, moves);
+    byId("game-status").textContent = status(position, true);
+  } else {
+    const isReplay = mode === "replay";
+    if (isReplay) renderReplay();
+    else renderPlay();
+    const record = isReplay ? currentRecord : gameRecord;
+    const position = isReplay ? replayData.positions[replayIndex] : game;
+    renderEvaluation(record, isReplay ? replayIndex : liveEvaluationPly, language);
+    byId("game-status").textContent = status(position, isReplay);
+    byId("download").disabled = !record.moves.length;
+  }
 }
 
 function stopAi() {
@@ -595,6 +608,7 @@ byId("language-link").addEventListener("click", (event) => {
 });
 byId("play-tab").addEventListener("click", () => changeMode("play"));
 byId("replay-tab").addEventListener("click", () => changeMode("replay"));
+byId("study-tab").addEventListener("click", () => changeMode("study"));
 byId("top-view").addEventListener("click", () => { projection = "top"; render(); });
 byId("solid-view").addEventListener("click", () => { projection = "solid"; render(); });
 byId("rotate-view").addEventListener("click", () => { rotation = (rotation + 1) % 4; render(); });

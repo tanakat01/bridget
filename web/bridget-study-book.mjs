@@ -1,7 +1,7 @@
 import { WIN } from "./bridget-ai.mjs";
 import { bookPosition, selectBookMove } from "./bridget-book.mjs";
 import { BROWSER_MODEL_ID } from "./bridget-model.mjs";
-import { MAX_PLIES, PASS, RULES_ID, STOCK, inverseSymmetry, moveFromId, transformMove } from "./bridget-rules.mjs";
+import { MAX_PLIES, PASS, RULES_ID, STOCK, canPlace, inverseSymmetry, moveFromId, playMove, transformMove } from "./bridget-rules.mjs";
 
 export const STUDY_BOOK_ID = "long-book-20261214";
 export const STUDY_PIECES = 2 * STOCK.reduce((total, count) => total + count, 0);
@@ -20,19 +20,38 @@ export async function loadStudyShard(placed) {
   return book.positions;
 }
 
-export function studyBookChoice(positions, game, seed) {
-  if (!positions || game.outcome) return null;
+function readStudyPosition(positions, game) {
+  if (!positions || game.outcome) return [];
   const { key, symmetry } = bookPosition(game);
   const entry = positions[key];
-  if (!Array.isArray(entry)) return null;
+  if (!Array.isArray(entry)) return [];
   const [depth, ...candidates] = entry;
-  if (!Number.isInteger(depth) || depth < 1 || depth > MAX_PLIES) return null;
+  if (!Number.isInteger(depth) || depth < 1 || depth > MAX_PLIES) return [];
   const scoreIsValid = (score) => Number.isFinite(score) && Math.abs(score) <= WIN;
-  const moves = candidates.flatMap((candidate) => {
+  return candidates.flatMap((candidate) => {
     if (!Array.isArray(candidate)) return [];
     const [id, score, rank] = candidate;
     const move = transformMove(moveFromId(id), inverseSymmetry(symmetry));
     return move && move !== PASS && scoreIsValid(score) && scoreIsValid(rank) ? [{ move, score, rank, depth }] : [];
   });
-  return selectBookMove(moves, game, seed);
+}
+
+export function studyBookChoice(positions, game, seed) {
+  return selectBookMove(readStudyPosition(positions, game), game, seed);
+}
+
+export function studyContinuations(positions, game) {
+  if (!positions || game.outcome) return [];
+  if (!canPlace(game)) {
+    // Shards store scored placements. A forced pass can lead to a recorded position in the same shard.
+    const position = playMove(game, PASS);
+    return readStudyPosition(positions, position).length ? [{ move: PASS, position }] : [];
+  }
+  return readStudyPosition(positions, game).sort((a, b) => b.rank - a.rank).flatMap((entry) => {
+    try {
+      return [{ ...entry, position: playMove(game, entry.move) }];
+    } catch {
+      return [];
+    }
+  });
 }
