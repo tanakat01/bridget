@@ -2,6 +2,68 @@ pub(crate) const CELLS: usize = 64;
 pub(crate) const INPUT_BYTES: usize = CELLS + 8 + 2;
 pub(crate) const PASS: MoveId = 0;
 pub(crate) type MoveId = u16;
+pub(crate) const SYMMETRIES: usize = 8;
+
+pub(crate) fn inverse_symmetry(symmetry: usize) -> usize {
+    if symmetry == 5 || symmetry == 6 {
+        symmetry ^ 3
+    } else {
+        symmetry
+    }
+}
+
+fn transpose(mut bits: u64) -> u64 {
+    for (shift, mask) in [
+        (7, 0x00aa_00aa_00aa_00aa),
+        (14, 0x0000_cccc_0000_cccc),
+        (28, 0x0000_0000_f0f0_f0f0),
+    ] {
+        let swap = (bits ^ (bits >> shift)) & mask;
+        bits ^= swap ^ (swap << shift);
+    }
+    bits
+}
+
+fn mirror(mut bits: u64) -> u64 {
+    for (shift, mask) in [
+        (1, 0x5555_5555_5555_5555),
+        (2, 0x3333_3333_3333_3333),
+        (4, 0x0f0f_0f0f_0f0f_0f0f),
+    ] {
+        let swap = (bits ^ (bits >> shift)) & mask;
+        bits ^= swap ^ (swap << shift);
+    }
+    bits
+}
+
+fn transform(mut bits: u64, symmetry: usize) -> u64 {
+    if symmetry & 4 != 0 {
+        bits = transpose(bits);
+    }
+    if symmetry & 1 != 0 {
+        bits = mirror(bits);
+    }
+    if symmetry & 2 != 0 {
+        bits = bits.swap_bytes();
+    }
+    bits
+}
+
+fn plane_symmetries(bits: u64) -> [u64; SYMMETRIES] {
+    let x = mirror(bits);
+    let diagonal = transpose(bits);
+    let dx = mirror(diagonal);
+    [
+        bits,
+        x,
+        bits.swap_bytes(),
+        x.swap_bytes(),
+        diagonal,
+        dx,
+        diagonal.swap_bytes(),
+        dx.swap_bytes(),
+    ]
+}
 
 const NORTH: u64 = 0xff;
 const SOUTH: u64 = NORTH << 56;
@@ -83,6 +145,40 @@ pub(crate) struct PositionKey {
 }
 
 impl PositionKey {
+    pub(crate) fn canonical(self) -> (Self, usize) {
+        let mut tied = 0xff_u8;
+        let mut result = self;
+        let original = self.layers.into_iter().chain(self.visible);
+        let output = result.layers.iter_mut().chain(result.visible.iter_mut());
+        for (bits, out) in original.zip(output) {
+            if bits == 0 || bits == u64::MAX {
+                continue;
+            }
+            if tied.is_power_of_two() {
+                *out = transform(bits, tied.trailing_zeros() as usize);
+                continue;
+            }
+            let mut best = u64::MAX;
+            let mut next = 0;
+            for (symmetry, candidate) in plane_symmetries(bits).into_iter().enumerate() {
+                let bit = 1 << symmetry;
+                if tied & bit == 0 {
+                    continue;
+                }
+                if candidate < best {
+                    best = candidate;
+                    next = 0;
+                }
+                if candidate == best {
+                    next |= bit;
+                }
+            }
+            tied = next;
+            *out = best;
+        }
+        (result, tied.trailing_zeros() as usize)
+    }
+
     pub(crate) fn table_hash(self) -> u64 {
         let [floor, middle, high] = self.layers;
         let [black, white] = self.visible;
@@ -164,30 +260,8 @@ impl State {
             .map(|visible| (visible & BORDER).count_ones())
     }
 
-    pub(crate) fn symmetry_key(&self) -> ([u64; 5], [u8; 8]) {
-        let [floor, middle, high] = self.board.layers;
-        let [black, white] = self.board.visible;
-        let planes = [floor, middle, high, black, white];
-        let mut key = planes;
-        for symmetry in 1..8 {
-            let transformed = planes.map(|plane| {
-                cells(plane).fold(0, |mask, cell| {
-                    let (mut x, mut y) = (cell % 8, cell / 8);
-                    if symmetry & 4 != 0 {
-                        (x, y) = (y, x);
-                    }
-                    if symmetry & 1 != 0 {
-                        x = 7 - x;
-                    }
-                    if symmetry & 2 != 0 {
-                        y = 7 - y;
-                    }
-                    mask | (1 << (8 * y + x))
-                })
-            });
-            key = key.min(transformed);
-        }
-        (key, self.board.stock)
+    pub(crate) fn symmetry_key(&self) -> PositionKey {
+        self.board.canonical().0
     }
 
     pub(crate) fn exact_heights(&self) -> [u64; 3] {
@@ -400,6 +474,7 @@ impl Orientation {
 pub(crate) struct Catalog {
     placements: Vec<Placement>,
     orientations: [Vec<Orientation>; 4],
+    move_symmetries: Vec<[MoveId; SYMMETRIES]>,
 }
 
 impl Catalog {
@@ -407,6 +482,7 @@ impl Catalog {
         let mut catalog = Self {
             placements: vec![Placement::default()],
             orientations: std::array::from_fn(|_| Vec::new()),
+            move_symmetries: Vec::new(),
         };
         for entry in CATALOG_BYTES.chunks_exact(5) {
             let id = MoveId::try_from(catalog.placements.len()).expect("move ID overflow");
@@ -445,7 +521,29 @@ impl Catalog {
             assert_eq!(origin.added.map(|mask| mask << anchor), placement.added);
             catalog.placements.push(placement);
         }
+        let ids: std::collections::HashMap<_, _> = catalog
+            .placements
+            .iter()
+            .enumerate()
+            .skip(1)
+            .map(|(id, placement)| ((placement.piece, placement.added), id as MoveId))
+            .collect();
+        catalog.move_symmetries.push([PASS; SYMMETRIES]);
+        for placement in catalog.placements.iter().skip(1) {
+            catalog
+                .move_symmetries
+                .push(std::array::from_fn(|symmetry| {
+                    ids[&(
+                        placement.piece,
+                        placement.added.map(|plane| transform(plane, symmetry)),
+                    )]
+                }));
+        }
         catalog
+    }
+
+    pub(crate) fn transform_move(&self, id: MoveId, symmetry: usize) -> MoveId {
+        self.move_symmetries[usize::from(id)][symmetry]
     }
 
     pub(crate) fn get(&self, id: MoveId) -> &Placement {
@@ -470,6 +568,60 @@ pub(crate) fn perft(board: &State, catalog: &Catalog, depth: u32) -> u32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn bitboard_symmetries_and_move_maps_preserve_coordinates() {
+        for cell in 0..CELLS {
+            for symmetry in 0..SYMMETRIES {
+                let (mut x, mut y) = (cell % 8, cell / 8);
+                if symmetry & 4 != 0 {
+                    (x, y) = (y, x);
+                }
+                if symmetry & 1 != 0 {
+                    x = 7 - x;
+                }
+                if symmetry & 2 != 0 {
+                    y = 7 - y;
+                }
+                let bits = 1 << cell;
+                assert_eq!(transform(bits, symmetry), 1 << (8 * y + x));
+                assert_eq!(plane_symmetries(bits)[symmetry], transform(bits, symmetry));
+            }
+        }
+        let catalog = Catalog::new();
+        for (id, placement) in catalog.placements.iter().enumerate() {
+            let id = id as MoveId;
+            for symmetry in 0..SYMMETRIES {
+                let moved = catalog.transform_move(id, symmetry);
+                assert_eq!(
+                    catalog.transform_move(moved, inverse_symmetry(symmetry)),
+                    id
+                );
+                assert_eq!(
+                    catalog.get(moved).added,
+                    placement.added.map(|p| transform(p, symmetry))
+                );
+            }
+        }
+        let mut input = [0; INPUT_BYTES];
+        input[CELLS..CELLS + 8].copy_from_slice(&STOCK);
+        let mut game = State::from_bytes(&input, &catalog).unwrap();
+        for ply in 0..14 {
+            let moves = game.legal_moves(&catalog);
+            if moves.is_empty() {
+                break;
+            }
+            game = game.play(&catalog, moves[(997 + 47 * ply) % moves.len()]);
+            let key = game.symmetry_key();
+            for symmetry in 0..SYMMETRIES {
+                let transform_plane = |plane| transform(plane, symmetry);
+                let mut rotated = game;
+                rotated.board.layers = game.board.layers.map(transform_plane);
+                rotated.board.visible = game.board.visible.map(transform_plane);
+                assert_eq!(rotated.symmetry_key(), key);
+            }
+        }
+    }
 
     #[test]
     fn line_projection_preserves_each_file_and_rank() {

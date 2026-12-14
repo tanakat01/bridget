@@ -1,10 +1,10 @@
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { evaluate } from "../web/bridget-ai.mjs";
 import {
-  BOOK_MOVE_LIMIT, BOOK_PLIES, BOOK_SCORE_GAP, OPENING_BOOK_ID, bookPositionKey,
+  BOOK_MOVE_LIMIT, BOOK_PLIES, BOOK_SCORE_GAP, OPENING_BOOK_ID, bookPosition, bookPositionKey,
 } from "../web/bridget-book.mjs";
 import { BROWSER_MODEL_ID, modelOptions } from "../web/bridget-model.mjs";
-import { PASS, RULES_ID, applyLegalMove, legalMoves, newGame, positionKey } from "../web/bridget-rules.mjs";
+import { PASS, RULES_ID, applyLegalMove, legalMoves, newGame, positionKey, transformMove } from "../web/bridget-rules.mjs";
 import { WASM_SEARCH_LIMITS, createWasmEngine } from "../web/bridget-wasm.mjs";
 
 const REPLY_DEPTH = 3;
@@ -17,6 +17,7 @@ const book = {
   id: OPENING_BOOK_ID,
   rules: RULES_ID,
   model: BROWSER_MODEL_ID,
+  symmetric: true,
   plies: BOOK_PLIES,
   evaluationDepth: REPLY_DEPTH + 1,
   scoreGap: BOOK_SCORE_GAP,
@@ -61,7 +62,8 @@ for (let ply = 0; ply < BOOK_PLIES && positions.length; ply++) {
   for (const game of positions) {
     const choices = candidates(game);
     if (!choices.length) continue;
-    book.positions[bookPositionKey(game)] = choices.map(({ move, score }) => [move.token, score]);
+    const { key, symmetry } = bookPosition(game);
+    book.positions[key] = choices.map(({ move, score }) => [transformMove(move, symmetry).token, score]);
     if (ply + 1 < BOOK_PLIES) {
       for (const { child } of choices) {
         if (!child.outcome) next.set(bookPositionKey(child), child);

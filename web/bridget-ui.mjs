@@ -7,6 +7,7 @@ import { createEvaluationChart } from "./bridget-evaluation-chart.mjs";
 import { translate } from "./bridget-language.mjs";
 import { BROWSER_MODEL_ID, REFERENCE_MODEL_ID } from "./bridget-model.mjs";
 import { makeRecord, recordEvaluation, recordResult, recordedEvaluations, replay } from "./bridget-records.mjs";
+import { STUDY_BOOK_ID } from "./bridget-study-book.mjs";
 import { paintProjection } from "./bridget-projection.mjs";
 
 const byId = (id) => document.getElementById(id);
@@ -397,7 +398,7 @@ function aiFailed(message) {
 
 function lastAiHint() {
   if (!lastAi || typeof lastAi === "string") return lastAi ?? "";
-  if (lastAi.backend === "opening-book") return t("opening");
+  if (lastAi.backend === "opening-book") return t(lastAi.book === STUDY_BOOK_ID ? "studyOpening" : "opening");
   return t("search", {
     engine: lastAi.backend === "rust-wasm" ? "Rust/Wasm" : "JavaScript",
     depth: lastAi.depth,
@@ -439,6 +440,7 @@ function deferAi() {
         id, moves: gameRecord.moves, level,
         model: gameRecord.settings?.aiModel ?? REFERENCE_MODEL_ID,
         openingBook: config.mode === "ai" ? gameRecord.settings?.openingBook : undefined,
+        studyBook: gameRecord.settings?.studyBook,
         seed: gameRecord.seed,
       });
     } catch (error) {
@@ -468,6 +470,7 @@ function setupGame() {
     settings: {
       engineVersion: ENGINE_VERSION, aiModel: BROWSER_MODEL_ID, blackLevel: seatLevel(BLACK), whiteLevel: seatLevel(WHITE),
       openingBook: botMatch ? OPENING_BOOK_ID : undefined,
+      studyBook: (config.level === "very-deep" || (botMatch && config.whiteLevel === "very-deep")) ? STUDY_BOOK_ID : undefined,
     },
   });
   pause = false;

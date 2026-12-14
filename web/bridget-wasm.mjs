@@ -4,6 +4,7 @@ import { moveFromId, playMove } from "./bridget-rules.mjs";
 const CELLS = 64;
 const INPUT_BYTES = CELLS + 8 + 2;
 const MAX_NODES = 0xffff_ffff;
+export const MAX_MULTIPV = 16;
 const SEARCH_STATISTICS = ["tableCutoffs", "killerCutoffs", "nullCutoffs", "extensions", "reductions", "researches"];
 
 export const WASM_SEARCH_LIMITS = Object.freeze({
@@ -38,14 +39,22 @@ export async function createWasmEngine(bytes, now = () => globalThis.performance
   return {
     chooseMove(game, {
       nodes = 450, movetime = Infinity, width = 14, depth = 5, weights = DEFAULT_WEIGHTS,
-      searchToDeadline = false, preferredMove, book = false, tempoWeights, statistics = false,
+      searchToDeadline = false, preferredMove, book = false, multiPV, preferredMoves = [], tempoWeights, statistics = false,
     } = {}) {
-      if (game.outcome) return { move: null, nodes: 0, depth: 0 };
+      if (game.outcome) return { move: null, nodes: 0, depth: 0, ...((book || multiPV) && { lines: [] }) };
       setPosition(game);
       const limit = Math.min(nodes, MAX_NODES);
       const preferred = preferredMove?.id ?? -1;
       let id;
-      if (tempoWeights) {
+      if (multiPV !== undefined) {
+        if (!Number.isInteger(multiPV) || multiPV < 1 || multiPV > MAX_MULTIPV) throw new Error("invalid MultiPV count");
+        if (!wasm.bridget_multipv) throw new Error("BRIDGET Wasm engine does not support configurable MultiPV");
+        const hints = [...new Set([preferredMove, ...preferredMoves].filter(Boolean))].slice(0, MAX_MULTIPV);
+        for (const hint of hints) playMove(game, hint);
+        new Uint16Array(wasm.memory.buffer, wasm.bridget_hint_ptr(), hints.length).set(hints.map(({ id }) => id));
+        id = wasm.bridget_multipv(limit, movetime, width, searchToDeadline ? 0 : depth, multiPV, hints.length,
+          ...weights, ...(tempoWeights ?? [0, 0, 0, 0]));
+      } else if (tempoWeights) {
         const search = wasm.bridget_search_with_tempo;
         if (!search) throw new Error("BRIDGET Wasm engine does not support the tempo evaluation");
         const mode = book ? 2 : searchToDeadline ? 1 : 0;
@@ -64,10 +73,18 @@ export async function createWasmEngine(bytes, now = () => globalThis.performance
       if (statistics && wasm.bridget_search_stat) {
         result.statistics = Object.fromEntries(SEARCH_STATISTICS.map((name, index) => [name, wasm.bridget_search_stat(index) >>> 0]));
       }
-      if (book) {
+      if (book || multiPV !== undefined) {
         result.lines = [];
         for (let index = 0, id; (id = wasm.bridget_book_move(index)) >= 0; index++) {
-          result.lines.push({ move: moveFromId(id), score: wasm.bridget_book_score(index) });
+          const raw = wasm.bridget_book_score(index);
+          const line = { move: moveFromId(id), score: Number.isFinite(raw) ? raw : null };
+          if (wasm.bridget_pv_move) {
+            line.pv = [line.move];
+            for (let ply = 1, next; (next = wasm.bridget_pv_move(index, ply)) >= 0; ply++) {
+              line.pv.push(moveFromId(next));
+            }
+          }
+          result.lines.push(line);
         }
       }
       return result;

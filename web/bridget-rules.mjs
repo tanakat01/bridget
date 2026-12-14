@@ -313,19 +313,42 @@ const symmetries = [false, true].flatMap((swap) => [false, true].flatMap((flipY)
   }))
 )));
 
-export function positionKey(game, symmetric = false) {
+export function inverseSymmetry(symmetry) {
+  return symmetry === 5 || symmetry === 6 ? symmetry ^ 3 : symmetry;
+}
+
+export function transformMove(move, symmetry) {
+  if (!move || move === PASS || symmetry === 0) return move;
+  const map = symmetries[symmetry];
+  const voxels = move.voxels.map((voxel) => 3 * map[Math.floor(voxel / 3)] + voxel % 3);
+  return movesByToken.get(tokenFor(move.piece, voxels.sort((a, b) => a - b)));
+}
+
+function boardCodes(game) {
   const cells = new Uint8Array(CELLS);
   for (let cell = 0; cell < CELLS; cell++) {
     cells[cell] = game.heights[cell] * 3 + game.tops[cell];
   }
+  return cells;
+}
+
+export function canonicalPosition(game) {
+  const cells = boardCodes(game);
   let board = String.fromCharCode(...cells);
-  if (symmetric) {
-    for (let index = 1; index < symmetries.length; index++) {
-      const alternate = String.fromCharCode(...symmetries[index].map((cell) => cells[cell]));
-      if (alternate < board) board = alternate;
+  let symmetry = 0;
+  for (let index = 1; index < symmetries.length; index++) {
+    const alternate = String.fromCharCode(...symmetries[inverseSymmetry(index)].map((cell) => cells[cell]));
+    if (alternate < board) {
+      board = alternate;
+      symmetry = index;
     }
   }
-  return String.fromCharCode(game.turn, ...game.hands) + board;
+  return { key: String.fromCharCode(game.turn, ...game.hands) + board, symmetry };
+}
+
+export function positionKey(game, symmetric = false) {
+  if (symmetric) return canonicalPosition(game).key;
+  return String.fromCharCode(game.turn, ...game.hands, ...boardCodes(game));
 }
 
 export function perft(game, depth) {

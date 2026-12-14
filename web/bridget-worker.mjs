@@ -2,10 +2,12 @@ import { SEARCH_LEVELS, chooseMove } from "./bridget-ai.mjs";
 import { BOOK_PLIES, loadOpeningBook, openingBookChoice } from "./bridget-book.mjs";
 import { BROWSER_MODEL_ID, LEGACY_BROWSER_MODEL_ID, REFERENCE_MODEL_ID, modelOptions } from "./bridget-model.mjs";
 import { makeRecord, replay } from "./bridget-records.mjs";
+import { STUDY_BOOK_ID, loadStudyShard, studyBookChoice, studyShard } from "./bridget-study-book.mjs";
 import { WASM_SEARCH_LIMITS, loadWasmEngine } from "./bridget-wasm.mjs";
 
 const models = new Map();
 const books = new Map();
+const studyShards = new Map();
 let wasmEngine;
 
 async function loadModel(id) {
@@ -21,6 +23,16 @@ self.onmessage = async ({ data }) => {
     const model = data.model ?? BROWSER_MODEL_ID;
     const browserModel = model === BROWSER_MODEL_ID || model === LEGACY_BROWSER_MODEL_ID;
     const { game } = replay({ ...makeRecord(), moves: data.moves });
+    if (model === BROWSER_MODEL_ID && preset.searchToDeadline && data.studyBook === STUDY_BOOK_ID && !game.outcome) {
+      const placed = studyShard(game);
+      if (!studyShards.has(placed)) studyShards.set(placed, loadStudyShard(placed).catch(() => null));
+      const choice = studyBookChoice(await studyShards.get(placed), game, data.seed);
+      if (choice) {
+        const { move, score, depth } = choice;
+        self.postMessage({ id: data.id, token: move.token, score, depth, backend: "opening-book", book: STUDY_BOOK_ID });
+        return;
+      }
+    }
     let preferredMove;
     if (browserModel && typeof data.openingBook === "string" && game.ply < BOOK_PLIES) {
       const id = data.openingBook;

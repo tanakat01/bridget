@@ -30,9 +30,9 @@ The browser runs the bundled Rust/WebAssembly engine in a Web Worker and falls b
 
 The chart below the board plots a separate line for each AI's search scores. Both lines are shown from Black's perspective. Positive values favor Black and negative values favor White. Hollow points show the searches used to build the opening book. Diamonds at the top or bottom indicate the engine's win score. Human moves and moves without a search score have no point. Saved JSON records include the scores, and selecting a move on the chart seeks to that move during replay.
 
-探索の「特に長い」は、1手につき約55秒を使って読みを深めます。残り駒で可能な手数まで探索し、時間切れの際は最後まで読み切った深さの結果を使います。定跡の手は先に調べる候補として使います。合法手が1つだけの場合や、探索とは別の全応手確認で短い勝ち筋が証明できた場合は早く着手します。思考中は対局画面に経過秒数が表示されます。
+新規対局で「特に長い」を選ぶと、人間対AIでもAI対AIでも、10時間の自己対局研究で調べた局面では定跡から着手します。定跡にない局面では最大約55秒を使い、最後まで読み切った深さの結果を使います。合法手が1つだけの場合や、全応手確認で短い勝ち筋が証明できた場合は早く着手します。思考中は対局画面に経過秒数が表示されます。
 
-Very deep searches for about 55 seconds per move. It deepens the search up to the possible moves left in the game and uses the last fully completed depth when time runs out. A book move is tried first as a candidate. The AI can play sooner when it has only one legal move or verifies a short forced win against every reply. The game displays elapsed time during the search.
+In new games, Very Deep plays from the ten-hour study book when it covers the position, in both human vs AI and AI vs AI games. For other positions it searches for up to about 55 seconds and uses the last fully completed depth. The AI can play sooner when it has only one legal move or verifies a short forced win against every reply. The game displays elapsed time during the search.
 
 ## GitHub Pagesで公開 / Deploy to GitHub Pages
 
@@ -154,15 +154,25 @@ node --cpu-prof --cpu-prof-dir=/tmp research/benchmark-rust.mjs --only search \
 
 ### AI対AIの定跡 / AI opening book
 
-新規のAI対AIでは、最初の4手に `web/books/opening-tempo-v1.json` を使います。4手読みの評価が最上位候補から6点以内の手を最大4つ収録し、評価が高い手ほど選ばれやすくしています。配布版には21局面があり、初手は回転・反転が一致するものをまとめて4候補、最初の4手の進行は11通りです。棋譜に保存する乱数種 `seed` と `settings.openingBook` を使い、再開時も同じ条件で定跡手を選びます。5手目から、または定跡を使えない局面では、選択した探索の長さで通常のAIが着手します。「特に長い」では定跡候補を優先して探索します。
+新規のAI対AIでは、最初の4手に `web/books/opening-tempo-v2.json` を使います。盤面の8対称で局面を共有し、着手は正規化した座標で保存します。参照時に対局の向きへ戻します。4手読みの評価が最上位候補から6点以内の手を最大4つ収録し、評価が高い手ほど選ばれやすくしています。配布版には21局面あり、初手は対称性を除いて4候補、4手目までの進行は22通りです。棋譜の乱数種 `seed` と `settings.openingBook` によって、再開時にも同じ条件で定跡手を選びます。「特に長い」では長時間定跡を優先して参照します。
 
 ビルド済みのWasmと同梱の評価モデルから定跡を再生成できます。空盤では対称性を除いた全候補を読み、それ以降は通常探索の選択手と静的評価の上位候補を合わせて最大48手を読みます。
 
-For the first four plies of new AI vs AI games, the app samples up to four book moves per position whose four-ply scores are within six points of the top candidate. Better-scoring moves get more weight. The bundled book spans 21 positions, with four distinct first moves up to rotation and reflection and eleven possible four-ply lines. The record stores the random seed and book ID. Very Deep search uses the book move as its first candidate to search. Rebuild the book from the bundled Wasm and evaluation model with the command below.
+For the first four plies of new AI vs AI games, the app samples up to four book moves whose four-ply scores are within six points of the top candidate. Better-scoring moves get more weight. The book shares positions across the board's eight symmetries and maps moves back to the current board. It contains 21 positions, four symmetry-distinct first moves and 22 possible four-ply lines. The record stores the random seed and book ID. Very Deep checks the long-search book first. Rebuild the small book with the command below.
 
 ```sh
 node research/build-book.mjs
 ```
+
+### 対称性とMultiPV / Symmetry and MultiPV
+
+Rustの置換表は盤面の8対称で評価と境界を共有します。対角反転は3段のマスク付きビット交換、上下反転はバイト順の反転で処理します。高さと最上面の色で正規化し、手番と残り駒をキーに含めます。着手IDは起動時に用意した変換表で正規化・逆変換します。 [8×8 bit-matrix transpose](https://docs.rs/hakmem/latest/src/hakmem/permute.rs.html)
+
+The Rust transposition table shares search bounds across all eight board symmetries. Its canonical key includes the height and color planes, side to move and piece reserves. Diagonal transpose uses three masked bit swaps. A precomputed move map converts stored moves back to the board's orientation.
+
+Wasmの `chooseMove` に `multiPV` を指定すると、最大16本の対称性の異なる候補を、最後まで読めた反復の深さで返します。各 `lines` 要素は初手 `move`、手番側視点の `score`、合法な手順 `pv` を持ちます。`preferredMoves` で先に調べる候補を渡せます。時間指定の探索には `searchToDeadline: true` と `movetime` を使います。
+
+Pass `multiPV` to Wasm `chooseMove` for up to 16 symmetry-distinct lines from the last completed iteration. Each line carries its first `move`, side-to-move `score` and playable `pv`. Pass `preferredMoves` to prioritize candidates. Timed MultiPV uses `searchToDeadline: true` and `movetime`.
 
 ## CLI / コマンドライン
 
@@ -252,6 +262,35 @@ node research/openings.mjs research/runs/openings --seconds 15600 --workers 4
 初手を回転・反転で174種類にまとめ、各着手後の局面を複数ワーカーで解きます。進捗は `status.json`、各探索の結果は `openings/` に保存します。各結果は白番から見た勝敗範囲で、`status.json` の `black` は空盤から黒が最善の初手を選ぶ場合の範囲です。探索量は使った手法の作業量を合算した値です。中断後は、同じコードと出力先で再開すると完了済みの探索が省略され、途中打ち切りで得た範囲も再利用します。SSH切断後も動かす場合は、リモートの tmux セッションで実行します。
 
 The script searches the 174 symmetry classes of first moves in parallel and resumes from saved results. Per-opening bounds in `openings/` are from White's perspective. The `black` bounds in `status.json` are from the empty board with Black to play.
+
+### 長時間の定跡生成 / Long-running opening book study
+
+Rust/Wasmで局面あたり最大55秒の自己対局を行い、完了した深さのMultiPVを評価付きで保存します。回転・反転で同じ局面を共有します。評価値は黒視点で、登録した子の評価を黒番で最大、白番で最小として親へ戻します。終局した棋譜から敗者の未対局候補を探し、最良手との評価差と初期配置からの手数で展開順を決めます。 [竹内・天海論文 §4.5](https://www.nue.org/nue/nue-essays/nue-essays/Bridget-programming.pdf#page=8) · [Lincke, Drop-out expansion](https://doi.org/10.1007/3-540-45579-5_5)
+
+The Rust/Wasm engine spends up to 55 seconds per new position and keeps MultiPV results from the same completed depth. Rotations and reflections share a position entry. Scores are from Black's perspective, and minimax backs up the recorded child scores. Finished games trigger further self-play from the losing side's unplayed candidates, prioritizing small score gaps and positions close to the start. [BRIDGET paper §4.5 (Japanese)](https://www.nue.org/nue/nue-essays/nue-essays/Bridget-programming.pdf#page=8) · [Lincke's opening-book paper](https://doi.org/10.1007/3-540-45579-5_5)
+
+```sh
+sh engine-rs/build-web.sh
+python3 research/long-book.py research/runs/new-book --workers 28 --millis 55000 --seconds 36000 \
+  --multipv 6 --previous-book research/runs/old-book/book.sqlite
+node research/long-book-report.mjs research/runs/new-book
+```
+
+`book.sqlite` の `positions` に探索値 `score`、伝播後の値 `backed`、読みの深さ、候補数と勝敗の証明範囲 `lower`・`upper` を保存します。`edges` は候補手と対局回数、`jobs` は棋譜と進行中の手順を保持します。`status.json` を約1分ごとに更新し、停止時に完了棋譜を `games.jsonl` へ出力します。同じ実行ディレクトリ、コード、探索条件で期限内に再開できます。
+
+`--previous-book` は旧DBを読み取り専用で開き、正規化キーで対応する局面から候補手を探します。新しい探索ではそれらを先に読み、評価、PV、勝敗の証明範囲は新DBに記録します。`edges.pv` の手順は親局面と同じ対称変換を適用した座標で保存します。
+
+The SQLite database stores raw scores and backed-up values in `positions`, candidate moves in `edges`, and games or checkpoints in `jobs`. The runner refreshes `status.json` about once per minute and writes completed games to `games.jsonl` on exit. The report command uses the `sqlite3` CLI to check database integrity, replays the completed games, and writes `report.json`. Resuming with the same directory, code, and search settings preserves the original deadline. Only terminal results, independently checked tactics, and exact search bounds can tighten `lower` and `upper`. A matching interval at the empty board stops the run early.
+
+The optional `--previous-book` opens the old SQLite database read-only and prioritizes legal candidates matched by canonical position. The new run recomputes scores, PVs and proof bounds. Each `edges.pv` line uses the same orientation as its canonical parent.
+
+Web版では `web/books/long-book-20261214/` を駒の配置数ごとに読み込みます。定跡手の選択には子局面から伝播した評価を使い、グラフには着手時に保存されたMultiPVの探索値と深さを表示します。配布時は、評価値付きの候補を持つ25,790局面を抽出します。
+
+The Web app loads the study book one piece-count shard at a time. It ranks moves by backed-up evaluations and plots the stored MultiPV search score and depth. The published book contains 25,790 positions with scored candidates.
+
+```sh
+node research/export-study-book.mjs research/runs/long-book-20261214-multipv-10h
+```
 
 ## ルールと棋譜 / Rules and game records
 

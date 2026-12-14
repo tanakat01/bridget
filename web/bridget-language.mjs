@@ -41,6 +41,7 @@ const messages = {
   emptyRecord: ["現在の対局、対局例、読み込んだ棋譜を再生できます。", "Replay the current game, a sample game or an imported record."],
   aiError: ["AIの着手を処理できませんでした。", "The AI move could not be processed."],
   opening: ["直前のAI着手は序盤定跡から選択しました。", "The latest AI move came from the opening book."],
+  studyOpening: ["直前のAI着手は長時間探索の定跡から選択しました。", "The latest AI move came from the long-search book."],
   search: ["直前のAI探索（{engine}） {depth}手読み・{nodes}局面", "Last AI search ({engine}) · depth {depth} · {nodes} nodes"],
   blackSearch: ["黒AIの探索", "Black AI search"],
   searchLevel: ["探索の長さ", "Search level"],

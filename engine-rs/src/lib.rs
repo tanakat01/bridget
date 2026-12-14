@@ -5,10 +5,10 @@ mod search;
 
 #[cfg(target_arch = "wasm32")]
 mod wasm {
-    use std::cell::Cell;
+    use std::cell::{Cell, RefCell};
 
     use crate::board::{perft, Catalog, MoveId, State, CATALOG_BYTES, INPUT_BYTES};
-    use crate::search::{choose, Limits, Options, Result, Statistics};
+    use crate::search::{choose, Limits, Options, Result, BOOK_LINES, MAX_LINES};
 
     #[link(wasm_import_module = "env")]
     extern "C" {
@@ -17,11 +17,9 @@ mod wasm {
 
     thread_local! {
         static INPUT: Cell<[u8; INPUT_BYTES]> = const { Cell::new([0; INPUT_BYTES]) };
+        static HINTS: Cell<[MoveId; MAX_LINES]> = const { Cell::new([0; MAX_LINES]) };
         static CATALOG: Catalog = Catalog::new();
-        static LAST: Cell<Result> = const {
-            Cell::new(Result { best: None, nodes: 0, depth: 0, score: None, lines: [None; crate::search::BOOK_LINES],
-                statistics: Statistics { table_cutoffs: 0, killer_cutoffs: 0, null_cutoffs: 0, extensions: 0, reductions: 0, researches: 0 } })
-        };
+        static LAST: RefCell<Result> = RefCell::new(Result::default());
     }
 
     #[no_mangle]
@@ -63,6 +61,8 @@ mod wasm {
             width: width as usize,
             weights: [w0, w1, w2, w3, w4, w5],
             tempo: None,
+            multipv: 0,
+            preferred: Vec::new(),
         })
     }
 
@@ -82,14 +82,13 @@ mod wasm {
             return -1;
         }
         run_search(Options {
-            limits: Limits::Timed {
-                preferred: MoveId::try_from(preferred).ok(),
-                book: false,
-            },
+            limits: Limits::Timed,
             millis,
             width: width as usize,
             weights: [w0, w1, w2, w3, w4, w5],
             tempo: None,
+            multipv: 0,
+            preferred: MoveId::try_from(preferred).into_iter().collect(),
         })
     }
 
@@ -109,14 +108,13 @@ mod wasm {
             return -1;
         }
         run_search(Options {
-            limits: Limits::Timed {
-                preferred: MoveId::try_from(preferred).ok(),
-                book: true,
-            },
+            limits: Limits::Timed,
             millis,
             width: width as usize,
             weights: [w0, w1, w2, w3, w4, w5],
             tempo: None,
+            multipv: BOOK_LINES,
+            preferred: MoveId::try_from(preferred).into_iter().collect(),
         })
     }
 
@@ -141,10 +139,7 @@ mod wasm {
     ) -> i32 {
         let limits = match mode {
             0 if (1..=28).contains(&depth) => Limits::Bounded { nodes, depth },
-            1 | 2 if millis.is_finite() => Limits::Timed {
-                preferred: MoveId::try_from(preferred).ok(),
-                book: mode == 2,
-            },
+            1 | 2 if millis.is_finite() => Limits::Timed,
             _ => return -1,
         };
         run_search(Options {
@@ -153,27 +148,79 @@ mod wasm {
             width: width as usize,
             weights: [w0, w1, w2, w3, w4, w5],
             tempo: Some([t0, t1, t2, t3]),
+            multipv: if mode == 2 { BOOK_LINES } else { 0 },
+            preferred: MoveId::try_from(preferred).into_iter().collect(),
+        })
+    }
+
+    #[no_mangle]
+    pub extern "C" fn bridget_hint_ptr() -> *mut MoveId {
+        HINTS.with(|hints| hints.as_ptr().cast())
+    }
+
+    #[no_mangle]
+    pub extern "C" fn bridget_multipv(
+        nodes: u32,
+        millis: f64,
+        width: u32,
+        depth: u32,
+        lines: usize,
+        hints: usize,
+        w0: f64,
+        w1: f64,
+        w2: f64,
+        w3: f64,
+        w4: f64,
+        w5: f64,
+        t0: f64,
+        t1: f64,
+        t2: f64,
+        t3: f64,
+    ) -> i32 {
+        let limits = match depth {
+            0 if millis.is_finite() => Limits::Timed,
+            1..=28 => Limits::Bounded { nodes, depth },
+            _ => return -1,
+        };
+        if !(1..=MAX_LINES).contains(&lines) || hints > MAX_LINES {
+            return -1;
+        }
+        run_search(Options {
+            limits,
+            millis,
+            width: width as usize,
+            weights: [w0, w1, w2, w3, w4, w5],
+            tempo: Some([t0, t1, t2, t3]),
+            multipv: lines,
+            preferred: HINTS.get()[..hints].to_vec(),
         })
     }
 
     #[no_mangle]
     pub extern "C" fn bridget_book_move(index: usize) -> i32 {
-        LAST.get()
-            .lines
-            .get(index)
-            .copied()
-            .flatten()
-            .map_or(-1, |(id, _)| i32::from(id))
+        bridget_pv_move(index, 0)
+    }
+
+    #[no_mangle]
+    pub extern "C" fn bridget_pv_move(line: usize, ply: usize) -> i32 {
+        LAST.with_borrow(|result| {
+            result
+                .lines
+                .get(line)
+                .and_then(|(moves, _)| moves.get(ply))
+                .map_or(-1, |&id| i32::from(id))
+        })
     }
 
     #[no_mangle]
     pub extern "C" fn bridget_book_score(index: usize) -> f64 {
-        LAST.get()
-            .lines
-            .get(index)
-            .copied()
-            .flatten()
-            .map_or(f64::NAN, |(_, score)| score)
+        LAST.with_borrow(|result| {
+            result
+                .lines
+                .get(index)
+                .and_then(|(_, score)| *score)
+                .unwrap_or(f64::NAN)
+        })
     }
 
     fn run_search(options: Options) -> i32 {
@@ -196,28 +243,29 @@ mod wasm {
                 choose(&game, catalog, options, || unsafe { now_ms() })
             })
         });
+        let best = result.best.map_or(-1, i32::from);
         LAST.set(result);
-        result.best.map_or(-1, i32::from)
+        best
     }
 
     #[no_mangle]
     pub extern "C" fn bridget_nodes() -> u32 {
-        LAST.get().nodes
+        LAST.with_borrow(|result| result.nodes)
     }
 
     #[no_mangle]
     pub extern "C" fn bridget_depth() -> u32 {
-        LAST.get().depth
+        LAST.with_borrow(|result| result.depth)
     }
 
     #[no_mangle]
     pub extern "C" fn bridget_score() -> f64 {
-        LAST.get().score.unwrap_or(f64::NAN)
+        LAST.with_borrow(|result| result.score.unwrap_or(f64::NAN))
     }
 
     #[no_mangle]
     pub extern "C" fn bridget_search_stat(index: u32) -> u32 {
-        let stats = LAST.get().statistics;
+        let stats = LAST.with_borrow(|result| result.statistics);
         match index {
             0 => stats.table_cutoffs,
             1 => stats.killer_cutoffs,
@@ -286,6 +334,8 @@ mod tests {
                 width: 18,
                 weights: [35.0, 3.0, 5.0, 1.0, 1.0, 4.0],
                 tempo: None,
+                multipv: 0,
+                preferred: Vec::new(),
             };
             let result = choose(&game, &catalog, options, || 0.0);
             assert!(game.legal_moves(&catalog).contains(&result.best.unwrap()));
@@ -301,14 +351,13 @@ mod tests {
         let game = initial(&catalog);
         let clock = Cell::new(0.0);
         let options = Options {
-            limits: Limits::Timed {
-                preferred: None,
-                book: false,
-            },
+            limits: Limits::Timed,
             millis: 700.0,
             width: 18,
             weights: [35.0, 3.0, 5.0, 1.0, 1.0, 4.0],
             tempo: None,
+            multipv: 0,
+            preferred: Vec::new(),
         };
         let result = choose(&game, &catalog, options, || {
             clock.replace(clock.get() + 1.0)
@@ -325,27 +374,34 @@ mod tests {
         let game = initial(&catalog);
         let clock = Cell::new(0.0);
         let options = Options {
-            limits: Limits::Timed {
-                preferred: None,
-                book: true,
-            },
-            millis: 800.0,
+            limits: Limits::Timed,
+            millis: 3200.0,
             width: 22,
             weights: [35.0, 3.0, 5.0, 1.0, 1.0, 4.0],
             tempo: None,
+            multipv: crate::search::BOOK_LINES,
+            preferred: Vec::new(),
         };
         let result = choose(&game, &catalog, options, || {
             clock.replace(clock.get() + 1.0)
         });
-        let lines: Vec<_> = result.lines.into_iter().flatten().collect();
+        let lines = result.lines;
         assert_eq!(lines.len(), crate::search::BOOK_LINES);
-        assert_eq!(Some(lines[0].0), result.best);
-        assert_eq!(Some(lines[0].1), result.score);
+        assert_eq!(Some(lines[0].0[0]), result.best);
+        assert_eq!(lines[0].1, result.score);
         assert!(lines.windows(2).all(|pair| pair[0].1 >= pair[1].1));
         let keys: std::collections::HashSet<_> = lines
             .iter()
-            .map(|&(id, _)| game.play(&catalog, id).symmetry_key())
+            .map(|(moves, _)| game.play(&catalog, moves[0]).symmetry_key())
             .collect();
         assert_eq!(keys.len(), lines.len());
+        for (moves, _) in lines {
+            assert!(moves.len() >= result.depth as usize);
+            let mut game = game;
+            for id in moves {
+                assert!(game.legal_moves(&catalog).contains(&id));
+                game = game.play(&catalog, id);
+            }
+        }
     }
 }

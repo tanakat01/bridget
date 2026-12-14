@@ -3,15 +3,16 @@ import { readFile } from "node:fs/promises";
 import test from "node:test";
 import {
   BLACK, WHITE, CELL_BITS, PASS, applyLegalMove, bridges, canEverCover, canPlace, edgeCounts,
-  legalMoves, newGame, parseMove, perft, playMove, positionKey, winningPath, winningPlacement,
+  legalMoves, newGame, parseMove, perft, playMove, positionKey, transformMove, winningPath, winningPlacement,
 } from "./web/bridget-rules.mjs";
 import { SEARCH_LEVELS, TEMPO_FEATURE_NAMES, WIN, chooseMove, evaluate, features, fitWeights, tempoFeatures } from "./web/bridget-ai.mjs";
-import { BOOK_PLIES, BOOK_SCORE_GAP, OPENING_BOOK_ID, bookPositionKey, openingBookChoice } from "./web/bridget-book.mjs";
+import { BOOK_PLIES, BOOK_SCORE_GAP, OPENING_BOOK_ID, bookPositionKey, openingBookChoice, readBookPosition } from "./web/bridget-book.mjs";
 import { BROWSER_MODEL_ID, modelOptions } from "./web/bridget-model.mjs";
 import { makeRecord, recordEvaluation, recordedEvaluations, replay, runMatch } from "./web/bridget-records.mjs";
 import { proveWinInTwo, solve, verifyWinInTwo } from "./web/bridget-solver.mjs";
 import { solveDfpn } from "./web/bridget-dfpn.mjs";
 import { createProtocol } from "./web/bridget-protocol.mjs";
+import { STUDY_BOOK_ID, STUDY_PIECES, studyBookChoice, studyShard } from "./web/bridget-study-book.mjs";
 import { createWasmEngine } from "./web/bridget-wasm.mjs";
 
 async function gameFile(filename) {
@@ -36,10 +37,12 @@ test("the bundled opening book branches across legal, closely scored placements"
     if (!entries || visited.has(key)) return;
     assert.ok(game.ply < BOOK_PLIES);
     visited.add(key);
-    const best = Math.max(...entries.map(([, score]) => score));
-    const children = entries.map(([token, score]) => {
+    const moves = readBookPosition(book, game);
+    assert.equal(moves.length, entries.length);
+    const best = Math.max(...moves.map(({ score }) => score));
+    const children = moves.map(({ move, score }) => {
       assert.ok(best - score <= BOOK_SCORE_GAP);
-      return playMove(game, parseMove(token));
+      return playMove(game, move);
     });
     assert.equal(new Set(children.map((child) => positionKey(child, true))).size, entries.length);
     for (const child of children) inspect(child);
@@ -57,7 +60,7 @@ test("the bundled opening book branches across legal, closely scored placements"
       assert.ok(choice);
       const { move, score, depth } = choice;
       assert.deepEqual(openingBookChoice(book, game, seed), choice);
-      assert.deepEqual([move.token, score], book.positions[bookPositionKey(game)].find(([token]) => token === move.token));
+      assert.ok(readBookPosition(book, game).some((entry) => entry.move === move && entry.score === score));
       assert.equal(depth, book.evaluationDepth);
       game = playMove(game, move);
       tokens.push(move.token);
@@ -66,10 +69,52 @@ test("the bundled opening book branches across legal, closely scored placements"
     lines.add(tokens.join(" "));
   }
   assert.ok(lines.size >= 4);
+  const tokens = [...lines][0].split(" ");
+  const follow = (symmetry) => tokens.slice(0, 2).reduce((game, token) =>
+    playMove(game, transformMove(parseMove(token), symmetry)), initial);
+  const base = follow(0);
+  for (let symmetry = 0; symmetry < 8; symmetry++) {
+    const rotated = follow(symmetry);
+    assert.equal(bookPositionKey(rotated), bookPositionKey(base));
+    const original = openingBookChoice(book, base, 0);
+    const transformed = openingBookChoice(book, rotated, 0);
+    assert.equal(transformed.score, original.score);
+    assert.equal(positionKey(playMove(rotated, transformed.move), true), positionKey(playMove(base, original.move), true));
+  }
   const key = bookPositionKey(initial);
   assert.equal(openingBookChoice(book, initial, undefined), null);
   assert.equal(openingBookChoice(null, initial, 0), null);
   assert.equal(openingBookChoice({ positions: { [key]: [["pass", 0]] } }, initial, 0), null);
+});
+
+test("the long-search book retains search scores and maps deep entries to any board orientation", async () => {
+  const load = async (file) => JSON.parse(await readFile(new URL(`./web/books/${STUDY_BOOK_ID}/${file}.json`, import.meta.url)));
+  const manifest = await load("manifest");
+  const shards = await Promise.all(Array.from({ length: STUDY_PIECES + 1 }, (_, index) => load(index)));
+  assert.equal(shards.reduce((count, shard) => count + Object.keys(shard.positions).length, 0), manifest.positions);
+  assert.ok(manifest.positions > 20_000);
+
+  const initial = newGame();
+  const choice = studyBookChoice(shards[0].positions, initial);
+  assert.equal(choice.depth, 9);
+  assert.equal(choice.score, 34.97);
+
+  const prefix = ["O@c3.1,c3.2,d3.1,d3.2", "T@e3.1,e4.1,e4.2,e5.1", "L@e4.3,f4.1,f4.2,f4.3",
+    "L@c3.3,c4.1,c4.2,c4.3", "T@b2.1,c2.1,c2.2,d2.1", "L@c1.1,c1.2,c1.3,c2.3"].map(parseMove);
+  const position = prefix.reduce(playMove, initial);
+  const rotated = prefix.map((move) => transformMove(move, 5)).reduce(playMove, initial);
+  const shard = shards[studyShard(position)].positions;
+  const base = studyBookChoice(shard, position, 91);
+  const alternate = studyBookChoice(shard, rotated, 91);
+  assert.ok(base && alternate);
+  assert.equal(base.score, alternate.score);
+  assert.equal(base.depth, alternate.depth);
+  assert.equal(positionKey(playMove(position, base.move), true), positionKey(playMove(rotated, alternate.move), true));
+
+  const uncovered = legalMoves(initial).map((move) => playMove(initial, move)).find((child) =>
+    !Object.hasOwn(shards[1].positions, bookPositionKey(child)));
+  assert.ok(uncovered);
+  assert.equal(studyBookChoice(shards[1].positions, uncovered), null);
 });
 
 test("game annotations use Black's perspective and preserve unscored moves", async () => {
@@ -355,6 +400,33 @@ test("very deep uses the deadline as the search budget on both backends", async 
     assert.ok(result.nodes > options.nodes && result.depth > options.depth);
     assert.doesNotThrow(() => playMove(game, result.move));
   }
+});
+
+test("Wasm MultiPV returns legal continuations at one completed depth", async () => {
+  const bytes = await readFile(new URL("./web/engines/bridget-engine.wasm", import.meta.url));
+  const wasm = await createWasmEngine(bytes, () => 0);
+  const initial = newGame();
+  const result = wasm.chooseMove(initial, { multiPV: 6, depth: 3, width: 18, nodes: 30000 });
+  assert.equal(result.depth, 3);
+  assert.equal(result.lines.length, 6);
+  assert.equal(result.lines[0].move, result.move);
+  assert.equal(result.lines[0].score, result.score);
+  const children = new Set();
+  for (const [index, line] of result.lines.entries()) {
+    assert.ok(Number.isFinite(line.score));
+    assert.ok(!index || line.score <= result.lines[index - 1].score);
+    assert.equal(line.pv[0], line.move);
+    assert.ok(line.pv.length >= result.depth);
+    line.pv.reduce(playMove, initial);
+    children.add(positionKey(playMove(initial, line.move), true));
+  }
+  assert.equal(children.size, 6);
+  const preserved = wasm.chooseMove(initial, { multiPV: 6, depth: 4, width: 18, nodes: result.nodes + 1 });
+  assert.equal(preserved.depth, result.depth);
+  assert.deepEqual(preserved.lines, result.lines);
+  const hint = legalMoves(initial)[0];
+  const hinted = wasm.chooseMove(initial, { multiPV: 1, width: 1, depth: 1, nodes: 30, preferredMoves: [hint] });
+  assert.equal(hinted.move, hint);
 });
 
 test("timed Wasm deepens past a provisional win score from the shortlist", async () => {
