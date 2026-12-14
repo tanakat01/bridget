@@ -229,11 +229,10 @@ class Study:
                 candidate = self.db.execute("""SELECT p.prefix, p.key, e.child,
                    max(0, p.turn * (p.backed - coalesce(c.backed,e.score))) AS gap
                    FROM positions p JOIN edges e ON p.key=e.parent JOIN positions c ON c.key=e.child
-                   WHERE p.losses>0 AND p.analyzed AND p.ply<=? AND e.played=0
+                   WHERE p.losses>0 AND p.analyzed AND e.played=0
                      AND p.backed IS NOT NULL AND coalesce(c.backed,e.score) IS NOT NULL
                      AND NOT EXISTS (SELECT 1 FROM jobs j WHERE j.branch_parent=p.key AND j.branch_child=e.child)
-                   ORDER BY gap + 4.0*p.ply, gap, p.ply, -p.losses, p.key, e.child LIMIT 1""",
-                    (16 if self.active else 56,)).fetchone()
+                   ORDER BY gap + 4.0*p.ply, gap, p.ply, -p.losses, p.key, e.child LIMIT 1""").fetchone()
                 if not candidate:
                     return None
                 cursor = self.db.execute("INSERT INTO jobs(kind,moves,branch_parent,branch_child,regret) VALUES ('game',?,?,?,?)", tuple(candidate))

@@ -215,13 +215,13 @@ fn quick_scores(game: &State) -> [f64; CELLS] {
     })
 }
 
-fn defenses(game: &State, catalog: &Catalog, mut moves: Vec<MoveId>) -> Vec<MoveId> {
+fn retain_defenses(game: &State, catalog: &Catalog, moves: &mut Vec<MoveId>) -> bool {
     if game.ply < 3 {
-        return moves;
+        return false;
     }
     let enemy = game.switch_turn();
     if !enemy.can_span_missing_lines() {
-        return moves;
+        return false;
     }
     let visible = enemy.board.visible[enemy.board.turn];
     let mut attacks = Vec::new();
@@ -232,18 +232,22 @@ fn defenses(game: &State, catalog: &Catalog, mut moves: Vec<MoveId>) -> Vec<Move
             attacks.push(mask);
         }
     }
-    if !attacks.is_empty() {
-        moves.retain(|&id| {
-            let mask = catalog.get(id).mask;
-            let remaining = visible & !mask;
-            // A placement that shares a column no longer fits after the column grows.
-            id != PASS
-                && !attacks
-                    .iter()
-                    .any(|&attack| mask & attack == 0 && bridges(remaining | attack))
-        });
+    if attacks.is_empty() {
+        return false;
     }
-    moves
+    moves.retain(|&id| {
+        let mask = catalog.get(id).mask;
+        let remaining = visible & !mask;
+        // A placement that shares a column no longer fits after the column grows.
+        // New replies must use a changed column. Away from those columns the foe's
+        // legal placements are unchanged and its visible cells can only disappear.
+        id != PASS
+            && !attacks
+                .iter()
+                .any(|&attack| mask & attack == 0 && bridges(remaining | attack))
+            && !game.play(catalog, id).can_win_touching(catalog, mask)
+    });
+    true
 }
 
 #[derive(Clone, Copy)]
@@ -553,8 +557,7 @@ impl<F: Fn() -> f64> Search<'_, F> {
         // This is a synthetic position. The board and stocks stay the same even when
         // a real pass here would be illegal. A legal move must confirm the cutoff.
         let opponent = game.switch_turn();
-        if opponent.can_win(self.catalog) || !opponent.can_place(self.catalog, opponent.board.turn)
-        {
+        if !opponent.can_place(self.catalog, opponent.board.turn) {
             return Some(false);
         }
         let probe = Horizon {
@@ -622,9 +625,15 @@ impl<F: Fn() -> f64> Search<'_, F> {
             }
             return Some(WIN);
         }
+        // Keep every reply that actually stops an existing one-move bridge attack.
+        let defending = retain_defenses(game, self.catalog, &mut moves);
+        if moves.is_empty() {
+            return Some(-WIN);
+        }
         let narrow = beta <= alpha.next_up();
         let selective = horizon.kind == SearchKind::Main;
         if selective
+            && !defending
             && narrow
             && horizon.depth >= 5
             && self.verified_null_cutoff(game, horizon, beta, moves.len())?
@@ -633,20 +642,10 @@ impl<F: Fn() -> f64> Search<'_, F> {
         }
 
         let mut child = horizon.child(horizon.depth - 1);
-        if horizon.extend && horizon.depth <= 2 {
-            // At the frontier, consider every legal reply before declaring a bridge
-            // threat decisive. A forcing reply or legal pass gains at most one ply.
-            if moves.len() > 1 {
-                moves = defenses(game, self.catalog, moves);
-                if moves.is_empty() {
-                    return Some(-WIN);
-                }
-            }
-            if moves.len() <= 2 {
-                child.depth += 1;
-                child.extend = false;
-                self.statistics.extensions += 1;
-            }
+        if horizon.extend && horizon.depth <= 2 && moves.len() <= 2 {
+            child.depth += 1;
+            child.extend = false;
+            self.statistics.extensions += 1;
         }
 
         let local = |id| self.catalog.transform_move(id, inverse_symmetry(symmetry));
@@ -656,7 +655,11 @@ impl<F: Fn() -> f64> Search<'_, F> {
         } else {
             [None; 2]
         };
-        let width = self.options.width.div_ceil(2).max(4);
+        let width = if defending {
+            moves.len()
+        } else {
+            self.options.width.div_ceil(2).max(4)
+        };
         let mut candidates = self.rank(game, &moves, width, &[], symmetry);
         let priority = |id| {
             if Some(id) == preferred {
@@ -682,6 +685,7 @@ impl<F: Fn() -> f64> Search<'_, F> {
             } else {
                 let ceiling = alpha.next_up().min(beta);
                 let reduce = selective
+                    && !defending
                     && child.depth >= 3
                     && index >= if narrow { 3 } else { 5 }
                     && priority(entry.id) == 0
@@ -811,7 +815,7 @@ pub(crate) fn choose(
         pv: [Variation::EMPTY; MAX_PLIES],
         statistics: Statistics::default(),
     };
-    let moves = game.legal_moves(catalog);
+    let mut moves = game.legal_moves(catalog);
     if moves.len() <= 1 {
         return Result {
             best: moves.first().copied(),
@@ -823,7 +827,8 @@ pub(crate) fn choose(
             ..Result::default()
         };
     }
-    if let Some(id) = game.winning_move(catalog, &moves) {
+    let immediate = game.winning_move(catalog, &moves);
+    if let Some(id) = immediate {
         if !multipv {
             return Result {
                 best: Some(id),
@@ -852,12 +857,13 @@ pub(crate) fn choose(
         }
     }
     let first_legal = moves[0];
-    let moves = if multipv {
-        moves
+    let all_moves = if multipv && immediate.is_none() {
+        moves.clone()
     } else {
-        defenses(game, catalog, moves)
+        Vec::new()
     };
-    if moves.is_empty() {
+    let defending = immediate.is_none() && retain_defenses(game, catalog, &mut moves);
+    if !multipv && moves.is_empty() {
         return Result {
             best: Some(first_legal),
             nodes: search.nodes,
@@ -867,17 +873,31 @@ pub(crate) fn choose(
         };
     }
     let width = search.options.width.max(line_count);
-    let mut root = search.rank(
-        game,
-        &moves,
-        if multipv { width * 8 } else { width },
-        &preferred,
-        if multipv { game.board.canonical().1 } else { 0 },
-    );
+    let root_width = if defending {
+        moves.len()
+    } else if multipv {
+        width * 8
+    } else {
+        width
+    };
+    let symmetry = if multipv { game.board.canonical().1 } else { 0 };
+    let mut root = search.rank(game, &moves, root_width, &preferred, symmetry);
     if multipv {
         let mut seen = HashSet::new();
         root.retain(|entry| seen.insert(entry.child.symmetry_key()));
-        root.truncate(width);
+        if !defending {
+            root.truncate(width);
+        } else if root.len() < line_count {
+            // MultiPV may include proven immediate losses to fill the requested lines.
+            let needed = line_count - root.len();
+            root.extend(
+                search
+                    .rank(game, &all_moves, width * 8, &preferred, symmetry)
+                    .into_iter()
+                    .filter(|entry| seen.insert(entry.child.symmetry_key()))
+                    .take(needed),
+            );
+        }
     }
     let mut principal = root[0].id;
     let mut score = None;

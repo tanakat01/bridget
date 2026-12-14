@@ -353,6 +353,32 @@ impl State {
                 .is_some()
     }
 
+    pub(crate) fn can_win_touching(&self, catalog: &Catalog, columns: u64) -> bool {
+        let visible = self.board.visible[self.board.turn];
+        let Some(missing) = missing_lines_for_bridge(visible).filter(|_| self.outcome.is_none())
+        else {
+            return false;
+        };
+        let heights = self.exact_heights();
+        self.board.stock[self.board.turn * 4..]
+            .iter()
+            .zip(&catalog.orientations)
+            .any(|(&count, orientations)| {
+                count > 0
+                    && orientations.iter().any(|orientation| {
+                        let touching = orientation
+                            .requirements
+                            .iter()
+                            .fold(0, |anchors, &(_, offset)| anchors | (columns >> offset));
+                        cells(orientation.matching_anchors(&heights) & touching).any(|anchor| {
+                            catalog
+                                .get(orientation.move_id(anchor))
+                                .completes_bridge(visible, missing)
+                        })
+                    })
+            })
+    }
+
     pub(crate) fn can_span_missing_lines(&self) -> bool {
         missing_lines_for_bridge(self.board.visible[self.board.turn]).is_some()
     }
@@ -372,13 +398,10 @@ impl State {
         let missing = missing_lines_for_bridge(visible);
         let candidates = if missing.is_some() { moves } else { &[] };
         let missing = missing.unwrap_or_default();
-        candidates.iter().copied().filter(move |&id| {
-            let placement = catalog.get(id);
-            let uncovered = missing & !placement.lines;
-            id != PASS
-                && (uncovered & FILES == 0 || uncovered & RANKS == 0)
-                && bridges(visible | placement.mask)
-        })
+        candidates
+            .iter()
+            .copied()
+            .filter(move |&id| id != PASS && catalog.get(id).completes_bridge(visible, missing))
     }
 
     pub(crate) fn play(&self, catalog: &Catalog, id: MoveId) -> Self {
@@ -422,6 +445,11 @@ pub(crate) struct Placement {
 }
 
 impl Placement {
+    fn completes_bridge(&self, visible: u64, missing: u16) -> bool {
+        let uncovered = missing & !self.lines;
+        (uncovered & FILES == 0 || uncovered & RANKS == 0) && bridges(visible | self.mask)
+    }
+
     fn before(&self) -> [u64; 3] {
         let [floor, middle, high] = self.added;
         [floor, middle & !floor, high & !middle]
@@ -699,6 +727,14 @@ mod tests {
                     state.winning_moves(&catalog, &moves).collect::<Vec<_>>(),
                     threats
                 );
+                for columns in [u64::MAX, 0x8142_2418_1824_4281, catalog.get(moves[0]).mask] {
+                    assert_eq!(
+                        state.can_win_touching(&catalog, columns),
+                        threats
+                            .iter()
+                            .any(|&id| catalog.get(id).mask & columns != 0)
+                    );
+                }
                 seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
                 let id = moves[(seed as usize) % moves.len()];
                 state = state.play(&catalog, id);

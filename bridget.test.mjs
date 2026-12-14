@@ -429,6 +429,31 @@ test("Wasm MultiPV returns legal continuations at one completed depth", async ()
   assert.equal(hinted.move, hint);
 });
 
+test("the Rust search retains the only defense to a one-move bridge inside the tree", async () => {
+  const prefix = [
+    "O@c3.1,c3.2,d3.1,d3.2", "S@f3.1,f4.1,g4.1,g5.1", "S@f2.1,f2.2,f3.2,f3.3",
+    "L@c3.3,c4.1,c4.2,c4.3", "T@e2.1,e3.1,e3.2,e4.1", "S@d5.1,d6.1,e6.1,e7.1",
+    "S@f4.2,f5.1,f5.2,f6.1", "T@f7.1,e8.1,f8.1,g8.1", "L@e5.1,e5.2,e6.2,e7.2",
+    "L@d7.1,d7.2,d7.3,e7.3", "S@f7.2,f7.3,g7.1,g7.2", "T@a5.1,b5.1,c5.1,b6.1",
+    "L@d8.1,d8.2,e8.2,f8.2", "S@f6.2,g6.1,g6.2,h6.1", "T@c6.1,c6.2,c6.3,d6.2",
+    "T@a6.1,a7.1,b7.1,a8.1", "L@b4.1,b4.2,b5.2,b6.2", "T@a2.1,a3.1,b3.1,a4.1",
+  ];
+  const { game } = replay({ ...makeRecord(), moves: prefix });
+  const trap = playMove(game, parseMove("L@a7.2,b7.2,c7.1,c7.2"));
+  const defenses = legalMoves(trap).filter((move) => {
+    const next = playMove(trap, move);
+    return !winningPlacement(next, legalMoves(next));
+  });
+  assert.deepEqual(defenses.map(({ token }) => token), ["L@b7.3,b8.1,b8.2,b8.3"]);
+
+  const bytes = await readFile(new URL("./web/engines/bridget-engine.wasm", import.meta.url));
+  const engine = await createWasmEngine(bytes, () => 0);
+  const model = JSON.parse(await readFile(new URL(`./web/models/${BROWSER_MODEL_ID}.json`, import.meta.url)));
+  const options = { ...modelOptions(model), width: 22, nodes: 25_000, depth: 6 };
+  assert.equal(engine.chooseMove(game, options).move.token, "L@a1.1,a1.2,a2.2,a3.2");
+  assert.equal(engine.chooseMove(trap, { ...options, multiPV: 6 }).lines[0].move, defenses[0]);
+});
+
 test("timed Wasm deepens past a provisional win score from the shortlist", async () => {
   const game = replay(await gameFile("paper")).positions[12];
   const model = JSON.parse(await readFile(new URL("./web/models/improvement-20261211.json", import.meta.url), "utf8"));

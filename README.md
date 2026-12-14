@@ -112,9 +112,13 @@ Standard Wasm search uses up to 3,600 nodes and six plies, with a 1.6-second lim
 
 反復深化で、置換表に探索深さ、最善手、評価の確定値・下限・上限を保存します。置換表の手と、根から同じ手数の局面で枝刈りに成功したキラー手を優先します。後順位の静かな手は狭い評価窓で短く読み、上位候補を上回りそうなら所定の深さで読み直します。探索末端付近で合法手や架橋への応手が2手以下に絞られるときは、1経路につき1手まで延長します。
 
+着手を展開する局面で相手に次の一手での架橋がある場合、静的評価で候補手を絞る前に全合法手から防御手を調べます。着手によって新しい架橋が可能になる場合も確認し、実際に即勝ちを防ぐ手には候補数の上限や後順位手の短縮を適用しません。
+
 ヌルムーブ枝刈りは、双方に十分な残り駒があり、相手に即座の架橋がない局面の狭い窓で試します。仮パスの探索で枝刈りできそうな場合、実際の合法手を短い深さで調べて再確認します。仮パス、再確認、通常探索は置換表で区別します。
 
 Iterative deepening retains depth, the best move and exact, lower or upper score bounds in a transposition table. It searches table moves and killer moves first. Late quiet moves receive a reduced search with a narrow window and are re-searched at full depth if they can improve the score. Near the horizon, a forced pass or at most two legal or bridge-defending replies can extend a line by one ply.
+
+Before expanding a position with an opponent's immediate bridge threat, the engine checks every legal reply before static move selection. A candidate defense is checked for any new bridge threat it creates. Replies that prevent an immediate win are exempt from the candidate cap and late-move reductions.
 
 The engine tries null-move pruning at narrow-window nodes when both players have sufficient reserves and the opponent has no immediate bridge. A promising probe requires confirmation at reduced depth using legal moves. The transposition table keeps null probes, verification and ordinary search separate. The verification is a pruning heuristic. [Verified Null-Move Pruning](https://arxiv.org/abs/0808.1125)
 
@@ -265,9 +269,9 @@ The script searches the 174 symmetry classes of first moves in parallel and resu
 
 ### 長時間の定跡生成 / Long-running opening book study
 
-Rust/Wasmで局面あたり最大55秒の自己対局を行い、完了した深さのMultiPVを評価付きで保存します。回転・反転で同じ局面を共有します。評価値は黒視点で、登録した子の評価を黒番で最大、白番で最小として親へ戻します。終局した棋譜から敗者の未対局候補を探し、最良手との評価差と初期配置からの手数で展開順を決めます。 [竹内・天海論文 §4.5](https://www.nue.org/nue/nue-essays/nue-essays/Bridget-programming.pdf#page=8) · [Lincke, Drop-out expansion](https://doi.org/10.1007/3-540-45579-5_5)
+Rust/Wasmで局面あたり最大55秒の自己対局を行い、完了した深さのMultiPVを評価付きで保存します。回転・反転で同じ局面を共有します。評価値は黒視点で、登録した子の評価を黒番で最大、白番で最小として親へ戻します。手数を問わず敗者の未対局候補を展開対象とし、最良手との評価差と初期配置からの手数で展開順を決めます。 [竹内・天海論文 §4.5](https://www.nue.org/nue/nue-essays/nue-essays/Bridget-programming.pdf#page=8) · [Lincke, Drop-out expansion](https://doi.org/10.1007/3-540-45579-5_5)
 
-The Rust/Wasm engine spends up to 55 seconds per new position and keeps MultiPV results from the same completed depth. Rotations and reflections share a position entry. Scores are from Black's perspective, and minimax backs up the recorded child scores. Finished games trigger further self-play from the losing side's unplayed candidates, prioritizing small score gaps and positions close to the start. [BRIDGET paper §4.5 (Japanese)](https://www.nue.org/nue/nue-essays/nue-essays/Bridget-programming.pdf#page=8) · [Lincke's opening-book paper](https://doi.org/10.1007/3-540-45579-5_5)
+The Rust/Wasm engine spends up to 55 seconds per new position and keeps MultiPV results from the same completed depth. Rotations and reflections share a position entry. Scores are from Black's perspective, and minimax backs up the recorded child scores. Finished games trigger further self-play from the losing side's unplayed candidates at any ply, prioritizing small score gaps and positions close to the start. [BRIDGET paper §4.5 (Japanese)](https://www.nue.org/nue/nue-essays/nue-essays/Bridget-programming.pdf#page=8) · [Lincke's opening-book paper](https://doi.org/10.1007/3-540-45579-5_5)
 
 ```sh
 sh engine-rs/build-web.sh

@@ -9,15 +9,25 @@ import { BROWSER_MODEL_ID } from "../web/bridget-model.mjs";
 import { makeRecord, replay } from "../web/bridget-records.mjs";
 import { BLACK, MAX_PLIES, PASS, RULES_ID, inverseSymmetry, parseMove, playMove, transformMove } from "../web/bridget-rules.mjs";
 import { STUDY_BOOK_ID, STUDY_PIECES, studyShard } from "../web/bridget-study-book.mjs";
+import { createWasmEngine } from "../web/bridget-wasm.mjs";
 
 if (process.argv.length !== 3) throw new Error("Usage: node research/export-study-book.mjs run-directory");
 const directory = resolve(process.argv[2]);
 const report = JSON.parse(await readFile(join(directory, "report.json"), "utf8"));
 assert.ok(["time-limit", "weakly-solved"].includes(report.state) && report.verification?.sqlite === "ok");
-const engine = createHash("sha256").update(await readFile(join(directory, "engine.wasm"))).digest("hex");
-const publishedEngine = createHash("sha256")
-  .update(await readFile(new URL("../web/engines/bridget-engine.wasm", import.meta.url))).digest("hex");
-assert.equal(engine, publishedEngine, "study and bundled engines differ");
+const engineBytes = await readFile(join(directory, "engine.wasm"));
+await createWasmEngine(engineBytes);
+const engine = createHash("sha256").update(engineBytes).digest("hex");
+const modelPath = `web/models/${BROWSER_MODEL_ID}.json`;
+const studyModel = await readFile(join(directory, "source", modelPath));
+const bundledModel = await readFile(new URL(`../${modelPath}`, import.meta.url));
+assert.deepEqual(studyModel, bundledModel, "study and bundled evaluation models differ");
+const history = await readFile(join(directory, "engine-history.json"), "utf8").catch((error) => {
+  if (error.code !== "ENOENT") throw error;
+  return null;
+});
+const engineHistory = history && JSON.parse(history);
+if (engineHistory) assert.equal(engineHistory.at(-1).newEngineSha256, engine);
 
 const rows = JSON.parse(execFileSync("sqlite3", ["-batch", "-bail", "-readonly", "-json", "-cmd", "PRAGMA cache_size=-131072",
   join(directory, "book.sqlite"), `SELECT p.key,p.prefix,p.depth,p.turn,e.canonical,e.child,e.score,
@@ -65,6 +75,7 @@ await mkdir(output, { recursive: true });
 const write = (name, data) => writeFile(new URL(name, output), JSON.stringify(data) + "\n");
 await Promise.all(shards.map((entries, placed) => write(`${placed}.json`, { ...metadata, placed, positions: entries })));
 const manifest = { ...metadata, engineSha256: engine, studySeconds: report.wall_seconds,
-  games: report.verification.replayed_games, positions, candidates: rows.length };
+  games: report.verification.replayed_games, positions, candidates: rows.length,
+  ...(engineHistory && { engineHistory }) };
 await write("manifest.json", manifest);
 console.log(JSON.stringify(manifest, null, 2));
