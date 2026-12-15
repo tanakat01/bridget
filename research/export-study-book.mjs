@@ -115,7 +115,9 @@ const manifest = { ...metadata, engineSha256: engine, studySeconds: report.wall_
   games: report.verification.replayed_games, positions, candidates, backedOnly, bounded,
   ...(engineHistory && { engineHistory }),
   ...(schedulerHistory.length && { schedulerHistory }),
-  ...(report.state === "checkpoint" && { snapshotAt: new Date(report.updated * 1000).toISOString(),
-    pvProbes: report.pvProbes, followUpProbes: report.followUpProbes }) };
+  ...(report.state === "checkpoint"
+    ? { snapshotAt: new Date(report.updated * 1000).toISOString() }
+    : { finishedAt: new Date(report.updated * 1000).toISOString() }),
+  pvProbes: report.pvProbes, followUpProbes: report.followUpProbes };
 await write("manifest.json", manifest);
 console.log(JSON.stringify(manifest, null, 2));

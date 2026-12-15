@@ -297,9 +297,9 @@ The SQLite database stores raw scores and backed-up values in `positions`, candi
 
 The optional `--previous-book` opens the old SQLite database read-only and prioritizes legal candidates matched by canonical position. The new run recomputes scores, PVs and proof bounds. Each `edges.pv` line uses the same orientation as its canonical parent.
 
-Web版では `web/books/long-book-20261214/` を駒の配置数ごとに読み込みます。定跡手の選択には子局面から伝播した評価を使い、グラフには着手時に保存されたMultiPVの探索値と深さを表示します。伝播値だけがある候補は、定跡ビューアーの探索値欄を「—」と表示します。公開版の収録数と取得時刻はマニフェストで確認できます。 [定跡マニフェスト](web/books/long-book-20261214/manifest.json)
+Web版では `web/books/long-book-20261214/` を駒の配置数ごとに読み込みます。定跡手の選択には証明済みの勝敗範囲と子局面から伝播した評価を使い、グラフには着手時に保存されたMultiPVの探索値と深さを表示します。探索値が未記録の候補は、定跡ビューアーの探索値欄を「—」と表示します。公開版の収録数と研究の終了時刻または取得時刻はマニフェストで確認できます。 [定跡マニフェスト](web/books/long-book-20261214/manifest.json)
 
-The Web app loads the study book one piece-count shard at a time. It ranks moves by backed-up evaluations and plots the stored MultiPV search score and depth. The explorer displays a dash in the Search column when a move has only a backed-up evaluation. The manifest records the published position count and checkpoint time. [Book manifest](web/books/long-book-20261214/manifest.json)
+The Web app loads the study book one piece-count shard at a time. It ranks moves using proven bounds and backed-up evaluations, and plots the stored MultiPV search score and depth. The explorer displays a dash in the Search column when no search score was recorded. The manifest records the published position count and the study's completion or checkpoint time. [Book manifest](web/books/long-book-20261214/manifest.json)
 
 ```sh
 node research/export-study-book.mjs /path/to/verified-study
