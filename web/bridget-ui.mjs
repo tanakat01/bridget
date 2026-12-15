@@ -2,6 +2,7 @@ import {
   BLACK, WHITE, PASS, PIECES, edgeCounts, legalMoves, newGame, parseMove, playMove, remaining, winningPath,
 } from "./bridget-rules.mjs";
 import { ENGINE_VERSION, SEARCH_LEVELS } from "./bridget-ai.mjs";
+import { createAnalysisView } from "./bridget-analysis-view.mjs";
 import { OPENING_BOOK_ID } from "./bridget-book.mjs";
 import { createEvaluationChart } from "./bridget-evaluation-chart.mjs";
 import { translate } from "./bridget-language.mjs";
@@ -20,6 +21,7 @@ const stockGroups = (prefix = "") => [[BLACK, "black"], [WHITE, "white"]].map(([
 }));
 const playStocks = stockGroups();
 const replayStocks = stockGroups("replay-");
+const analysisStocks = stockGroups("analysis-");
 const SESSION = "bridget-session-1";
 let language = new URL(location.href).searchParams.get("lang") === "en" ? "en" : "ja";
 const t = (key, values) => translate(language, key, values);
@@ -80,6 +82,8 @@ let openedRecord = false;
 let loadRevision = 0;
 let liveEvaluationPly = null;
 const renderStudy = createStudyView(byId("study-panel"), t, render);
+const analysis = createAnalysisView(byId("analysis-panel"), t, render);
+let analysisPlacement;
 
 const renderEvaluation = createEvaluationChart(byId("evaluation-panel"), (ply) => {
   if (mode === "replay") {
@@ -165,18 +169,23 @@ function humanTurn() {
   return !game.outcome && config.mode === "human" && config.color === game.turn;
 }
 
-function buildLiveOptions() {
-  liveOptions = new Map();
-  liveMoves = game.outcome ? [] : legalMoves(game);
-  livePass = liveMoves[0] === PASS;
-  for (const move of liveMoves) {
+function placementsByAnchor(moves) {
+  const options = new Map();
+  for (const move of moves) {
     if (move === PASS) continue;
     const floor = move.voxels.find((voxel) => voxel % 3 === 0);
     const cell = Math.floor(floor / 3);
     const key = 4 * cell + move.piece;
-    if (!liveOptions.has(key)) liveOptions.set(key, []);
-    liveOptions.get(key).push(move);
+    if (!options.has(key)) options.set(key, []);
+    options.get(key).push(move);
   }
+  return options;
+}
+
+function buildLiveOptions() {
+  liveMoves = game.outcome ? [] : legalMoves(game);
+  livePass = liveMoves[0] === PASS;
+  liveOptions = placementsByAnchor(liveMoves);
   if (selected === null || !liveMoves.some((move) => move.piece === selected)) {
     selected = liveMoves.find((move) => move !== PASS)?.piece ?? null;
   }
@@ -185,6 +194,15 @@ function buildLiveOptions() {
 }
 
 function selectAnchor(cell) {
+  if (mode === "analysis" && byId("analysis-manual").open) {
+    const editor = analysisPlacement;
+    if (editor.piece !== null && projection === "top" && editor.options.has(4 * cell + editor.piece)) {
+      editor.anchor = cell;
+      editor.orientation = 0;
+      render();
+    }
+    return;
+  }
   if (mode !== "play" || !humanTurn() || !liveOptions.has(4 * cell + selected) || selected === null) return;
   anchor = cell;
   orientation = 0;
@@ -261,7 +279,7 @@ function status(position, reviewing) {
   return t(humanTurn() ? "humanTurn" : "aiTurn", turn);
 }
 
-function drawBoard(position, moves, preview) {
+function drawBoard(position, moves, preview, editor) {
   const path = position.outcome?.reason === "bridge" ? winningPath(position, position.outcome.winner) : [];
   const winning = new Set(path);
   const last = new Set((moves.at(-1)?.columns ?? []).map(({ cell }) => cell));
@@ -271,7 +289,8 @@ function drawBoard(position, moves, preview) {
     const top = position.tops[index];
     const currentHeight = position.heights[index];
     const previewHeight = prospective.get(index) ?? 0;
-    const canSet = available && liveOptions.has(4 * index + selected);
+    const canSet = editor ? editor.piece !== null && editor.options.has(4 * index + editor.piece)
+      : available && liveOptions.has(4 * index + selected);
     button.dataset.top = top;
     button.dataset.height = currentHeight;
     button.classList.toggle("latest", last.has(index));
@@ -355,15 +374,51 @@ function renderReplay() {
   drawBoard(position, replayData.moves.slice(0, replayIndex));
 }
 
+function analysisPlacements() {
+  const { anchor, piece, options } = analysisPlacement;
+  return anchor === null || piece === null ? [] : options.get(4 * anchor + piece) ?? [];
+}
+
+function renderAnalysis() {
+  const { position, moves } = analysis.render(language);
+  renderStocks(analysisStocks, position);
+  if (analysisPlacement?.position !== position) {
+    const legal = position.outcome ? [] : legalMoves(position);
+    analysisPlacement = { position, legal, options: placementsByAnchor(legal),
+      piece: legal.find((move) => move !== PASS)?.piece ?? null, anchor: null, orientation: 0 };
+  }
+  const editor = analysisPlacement;
+  const pass = editor.legal[0] === PASS;
+  const placements = analysisPlacements();
+  const open = byId("analysis-manual").open;
+  const selector = byId("analysis-piece");
+  for (const option of selector.options) option.disabled = !editor.legal.some((move) => move.piece === Number(option.value));
+  selector.value = editor.piece ?? "";
+  selector.disabled = editor.piece === null;
+  byId("analysis-place-hint").textContent = position.outcome ? t("bookFinished") : pass ? t("passHint")
+    : projection !== "top" ? t("topHint") : placements.length ? t("placementHint", { cell: coordinate(editor.anchor) }) : t("selectHint");
+  byId("analysis-orientation").hidden = !placements.length || projection !== "top";
+  byId("analysis-orientation-count").textContent = (editor.orientation + 1) + " / " + placements.length;
+  byId("analysis-prev-orientation").disabled = byId("analysis-next-orientation").disabled = placements.length < 2;
+  byId("analysis-commit").hidden = pass || !!position.outcome;
+  byId("analysis-commit").disabled = !placements.length || projection !== "top";
+  byId("analysis-pass").hidden = !pass;
+  byId("game-title").textContent = t("analysisGame");
+  byId("game-status").textContent = status(position, true);
+  drawBoard(position, moves, open ? placements[editor.orientation] : undefined, open ? editor : undefined);
+}
+
 function render() {
-  for (const view of ["play", "replay", "study"]) {
+  for (const view of ["play", "replay", "analysis", "study"]) {
     byId(view + "-tab").setAttribute("aria-pressed", String(mode === view));
     byId(view + "-panel").hidden = mode !== view;
   }
   const isStudy = mode === "study";
-  byId("download").hidden = isStudy;
-  byId("evaluation-panel").hidden = isStudy;
-  if (isStudy) {
+  const examining = mode === "analysis";
+  byId("download").hidden = isStudy || examining;
+  byId("evaluation-panel").hidden = isStudy || examining;
+  if (examining) renderAnalysis();
+  else if (isStudy) {
     byId("game-title").textContent = t("studyGame");
     const { position, moves } = renderStudy(language);
     drawBoard(position, moves);
@@ -577,6 +632,12 @@ async function openExample(path) {
 
 function changeMode(next) {
   if (mode === next) return;
+  if (mode === "analysis") analysis.leave();
+  if (next === "analysis") {
+    if (mode === "play") analysis.open(gameMoves, gameMoves.length);
+    else if (mode === "replay") analysis.open(replayData.moves, replayIndex);
+    else analysis.open();
+  }
   mode = next;
   projection = "top";
   stopAi();
@@ -587,6 +648,7 @@ function changeMode(next) {
     else openExample("./games/sample.json");
   }
   render();
+  if (mode === "analysis") analysis.analyzeIfNeeded();
   deferAi();
 }
 
@@ -613,6 +675,7 @@ byId("language-link").addEventListener("click", (event) => {
 });
 byId("play-tab").addEventListener("click", () => changeMode("play"));
 byId("replay-tab").addEventListener("click", () => changeMode("replay"));
+byId("analysis-tab").addEventListener("click", () => changeMode("analysis"));
 byId("study-tab").addEventListener("click", () => changeMode("study"));
 byId("top-view").addEventListener("click", () => { projection = "top"; render(); });
 byId("solid-view").addEventListener("click", () => { projection = "solid"; render(); });
@@ -638,6 +701,20 @@ function changeOrientation(step) {
 }
 byId("prev-orientation").addEventListener("click", () => changeOrientation(-1));
 byId("next-orientation").addEventListener("click", () => changeOrientation(1));
+byId("analysis-manual").addEventListener("toggle", () => { if (mode === "analysis") render(); });
+byId("analysis-piece").addEventListener("change", ({ target }) => {
+  Object.assign(analysisPlacement, { piece: Number(target.value), anchor: null, orientation: 0 });
+  render();
+});
+function turnAnalysisPlacement(step) {
+  const count = analysisPlacements().length;
+  if (count) analysisPlacement.orientation = (analysisPlacement.orientation + step + count) % count;
+  render();
+}
+byId("analysis-prev-orientation").addEventListener("click", () => turnAnalysisPlacement(-1));
+byId("analysis-next-orientation").addEventListener("click", () => turnAnalysisPlacement(1));
+byId("analysis-commit").addEventListener("click", () => analysis.play(analysisPlacements()[analysisPlacement.orientation]));
+byId("analysis-pass").addEventListener("click", () => analysis.play(PASS));
 byId("download").addEventListener("click", exportRecord);
 byId("live-game").addEventListener("click", openLive);
 byId("sample-game").addEventListener("click", () => openExample("./games/sample.json"));

@@ -6,6 +6,7 @@ import {
   legalMoves, newGame, parseMove, perft, playMove, positionKey, transformMove, winningPath, winningPlacement,
 } from "./web/bridget-rules.mjs";
 import { SEARCH_LEVELS, TEMPO_FEATURE_NAMES, WIN, chooseMove, evaluate, features, fitWeights, tempoFeatures } from "./web/bridget-ai.mjs";
+import { analysisPath, createAnalysisTree } from "./web/bridget-analysis-tree.mjs";
 import { BOOK_PLIES, BOOK_SCORE_GAP, OPENING_BOOK_ID, bookPosition, bookPositionKey, openingBookChoice, readBookPosition } from "./web/bridget-book.mjs";
 import { BROWSER_MODEL_ID, modelOptions } from "./web/bridget-model.mjs";
 import { makeRecord, recordEvaluation, recordedEvaluations, replay, runMatch } from "./web/bridget-records.mjs";
@@ -260,6 +261,25 @@ test("bundled self-play replays and never accepts moves past the result", async 
   assert.throws(() => replay({ ...makeRecord(), moves: ["pass"] }), /move 1/);
 });
 
+test("analysis keeps the original line and alternate moves when navigating and reloading", async () => {
+  const { moves, positions } = replay(await gameFile("sample"));
+  const tree = createAnalysisTree();
+  const origin = tree.addLine(moves, 3);
+  assert.equal(positionKey(origin.position), positionKey(positions[3]));
+  const alternative = legalMoves(origin.position).find((move) => move !== moves[3]);
+  const fork = tree.play(alternative);
+  assert.equal(fork.parent, origin);
+  assert.equal(origin.children.get(moves[3].token).position.ply, 4);
+  tree.select(origin);
+  assert.equal(origin.next, fork);
+  tree.select(fork);
+  const saved = createAnalysisTree(JSON.parse(JSON.stringify(tree.snapshot())));
+  assert.deepEqual(analysisPath(saved.current).map(({ move }) => move.token),
+    [...moves.slice(0, 3), alternative].map(({ token }) => token));
+  assert.equal(saved.current.parent.children.size, 2);
+  assert.equal(positionKey(saved.current.position), positionKey(fork.position));
+});
+
 test("published 16-ply diagram and forced two-turn win reproduce", async () => {
   const { game, positions } = replay(await gameFile("paper"));
   assert.deepEqual(positions.slice(1).map((position) => legalMoves(position).length),
@@ -456,6 +476,33 @@ test("Wasm MultiPV returns legal continuations at one completed depth", async ()
   const hint = legalMoves(initial)[0];
   const hinted = wasm.chooseMove(initial, { multiPV: 1, width: 1, depth: 1, nodes: 30, preferredMoves: [hint] });
   assert.equal(hinted.move, hint);
+});
+
+test("Wasm reports the root move in progress and publishes complete MultiPV iterations", async () => {
+  const bytes = await readFile(new URL("./web/engines/bridget-engine.wasm", import.meta.url));
+  let clock = 0;
+  const engine = await createWasmEngine(bytes, () => (clock += 150));
+  const initial = newGame();
+  const legal = new Set(legalMoves(initial).map(({ token }) => token));
+  const events = [];
+  const result = engine.chooseMove(initial, { multiPV: 5, depth: 3, width: 18, nodes: 30000,
+    onProgress: (event) => events.push(event) });
+  const roots = events.filter(({ type }) => type === "root");
+  assert.ok(roots.some(({ score, last }) => score === null && Number.isFinite(last?.score)));
+  assert.ok(roots.some(({ depth, token, previous }) => previous?.token === token && previous.depth < depth));
+  assert.ok(roots.every(({ token, index, total }) => legal.has(token) && index >= 1 && index <= total));
+  const iterations = events.filter(({ type }) => type === "depth");
+  assert.equal(iterations.length, result.depth);
+  for (const [index, iteration] of iterations.entries()) {
+    assert.equal(iteration.depth, index + 1);
+    assert.equal(iteration.lines.length, 5);
+    for (const { token, pv } of iteration.lines) {
+      assert.equal(pv[0], token);
+      pv.map(parseMove).reduce(playMove, initial);
+    }
+  }
+  assert.deepEqual(iterations.at(-1).lines.map(({ token, score }) => [token, score]),
+    result.lines.map(({ move, score }) => [move.token, score]));
 });
 
 test("both engines prefer four plies to a faster forced loss", async () => {

@@ -21,6 +21,7 @@ python3 -m http.server 8000 --bind 127.0.0.1 --directory web
 - **人間対AI / Human vs AI** — 駒を選び、盤の緑の点を押します。左右のボタンで向きを選び、「この向きで置く」で着手します。盤の数字は各列の高さです。 Pick a piece, select a green marker, use the arrows to choose an orientation, and select **Place piece**. The numbers show column heights.
 - **AI対AI / AI vs AI** — 序盤は定跡から選びます。黒と白に異なる探索の長さを指定でき、対局を一時停止したり、途中の棋譜を保存したりできます。 The opening book varies the first moves. Set either AI's search level, pause the game, or save the game in progress.
 - **棋譜 / Replay** — 現在の対局、AI対局例、論文の局面、読み込んだJSONを1手ずつ再生できます。表示中の局面で黒白それぞれに残っている駒が分かります。「立体」で積み重なりを確認できます。 Step through the current game, a sample game, the research example or an imported JSON record. See both players' remaining pieces at the selected move. Select **3D** to inspect the stacked pieces.
+- **検討 / Analyze** — 対局や棋譜で表示中の局面から、約15秒の探索で候補手を最大5つ調べられます。候補手やAIの推奨手を指したり、自分で駒を置いたりすると、元の手順と並んで変化が保存されます。 From the displayed play or replay position, run a roughly 15-second analysis with up to five candidate lines. Play a candidate, the engine's recommendation, or a manual move to add a branch alongside the original line.
 - **定跡 / Book** — 長時間探索の定跡から候補手を選び、盤上で先の局面を確認できます。「1手戻る」や着手一覧から分岐を選び直せます。探索値は定跡作成時の値、伝播値は子局面の評価を反映した値で、どちらも黒視点です。 Choose a candidate from the long-search book to advance the board. Go back or select a move in the line to explore a different branch. Search scores come from the original analysis. Backed-up scores incorporate later positions. Both use Black's perspective.
 
 AIはブラウザのWeb Worker内で動きます。同梱のRust/WebAssemblyエンジンを使い、Wasmを読み込めない場合はJavaScript版に切り替わります。
@@ -42,6 +43,10 @@ In new games, Very Deep plays from the long-search book when it covers the posit
 「特に長い」と定跡生成では、選択探索が勝敗を推定したときに、持ち時間の約3割を目安に全合法手を対象とする検証に移ります。反証が見つかれば勝ち推定を確定扱いしません。負けを避ける手が証明できれば、その手を選べます。探索が早く終わった場合は残り時間を検証に使います。
 
 Very Deep and book generation reserve about 30% of the time when selective search reports a win or loss. Verification includes every legal reply and looks for counterexamples or a move that can avoid loss. Early finishes leave more time for verification.
+
+検討中は、現在探索している最初の着手とその候補番号、その手の前回の評価、直近で読み終えた手の評価を表示します。候補手の一覧は深さごとに更新します。枝刈りで得た評価の上限・下限はその旨を表示し、評価は黒視点にそろえます。
+
+Live analysis reports the root move being searched, its score from the previous depth when available, and the most recent root result. The MultiPV list updates after each completed depth. Bounds are labeled and scores use Black's perspective. [Stockfish UCI progress fields](https://github.com/official-stockfish/Stockfish/wiki/UCI-%26-Commands)
 
 ## GitHub Pagesで公開 / Deploy to GitHub Pages
 

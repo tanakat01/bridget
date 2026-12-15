@@ -23,7 +23,43 @@ function catalogHash() {
 }
 
 export async function createWasmEngine(bytes, now = () => globalThis.performance.now()) {
-  const { instance } = await WebAssembly.instantiate(bytes, { env: { now_ms: now } });
+  let send;
+  let pendingRoot;
+  let lastResult;
+  let rootResults;
+  let lastRootAt;
+  let time;
+  let depthLines;
+  const flushRoot = () => {
+    if (pendingRoot && time - lastRootAt >= 120) {
+      lastRootAt = time;
+      send(pendingRoot);
+      pendingRoot = undefined;
+    }
+  };
+  const { instance } = await WebAssembly.instantiate(bytes, { env: {
+    now_ms() {
+      time = now();
+      flushRoot();
+      return time;
+    },
+    search_root(depth, id, index, total, nodes, score, upper) {
+      const branch = { type: "root", depth, token: moveFromId(id).token, index, total, nodes: nodes >>> 0,
+        score: Number.isFinite(score) ? score : null, upper: Boolean(upper) };
+      if (branch.score !== null) {
+        lastResult = branch;
+        rootResults.set(id, branch);
+      }
+      pendingRoot = { ...branch, previous: rootResults.get(id), last: lastResult };
+      flushRoot();
+    },
+    search_line(depth, nodes, index, total, score, pointer, length) {
+      if (index === 0) depthLines = [];
+      const pv = Array.from(new Uint16Array(wasm.memory.buffer, pointer, length), (id) => moveFromId(id).token);
+      depthLines.push({ token: pv[0], score, pv });
+      if (index + 1 === total) send({ type: "depth", depth, nodes: nodes >>> 0, lines: depthLines });
+    },
+  } });
   const wasm = instance.exports;
   if (wasm.bridget_abi_version() !== 1 || (wasm.bridget_catalog_hash() >>> 0) !== catalogHash()) {
     throw new Error("incompatible BRIDGET Wasm engine");
@@ -48,11 +84,25 @@ export async function createWasmEngine(bytes, now = () => globalThis.performance
     return { move, bounds: [field(0), field(1)], moveBounds: [field(2), field(3)], nodes: field(4) >>> 0 };
   }
 
+  function runWithProgress(search, onProgress) {
+    if (!onProgress) return search();
+    if (!wasm.bridget_report_progress) throw new Error("BRIDGET Wasm engine does not support search progress");
+    send = onProgress;
+    lastRootAt = -Infinity;
+    rootResults = new Map();
+    wasm.bridget_report_progress();
+    try {
+      return search();
+    } finally {
+      send = pendingRoot = depthLines = lastResult = rootResults = undefined;
+    }
+  }
+
   return {
     chooseMove(game, {
       nodes = 450, movetime = Infinity, width = 14, depth = 5, weights = DEFAULT_WEIGHTS,
       searchToDeadline = false, preferredMove, book = false, multiPV, preferredMoves = [], tempoWeights, statistics = false,
-      verifyDecisive = false,
+      verifyDecisive = false, onProgress,
     } = {}) {
       if (game.outcome) return { move: null, nodes: 0, depth: 0, ...((book || multiPV) && { lines: [] }) };
       const verify = searchToDeadline && verifyDecisive && !!wasm.bridget_verify;
@@ -60,29 +110,30 @@ export async function createWasmEngine(bytes, now = () => globalThis.performance
       setPosition(game);
       const limit = Math.min(nodes, MAX_NODES);
       const preferred = preferredMove?.id ?? -1;
-      let id;
+      let search;
       if (multiPV !== undefined) {
         if (!Number.isInteger(multiPV) || multiPV < 1 || multiPV > MAX_MULTIPV) throw new Error("invalid MultiPV count");
         if (!wasm.bridget_multipv) throw new Error("BRIDGET Wasm engine does not support configurable MultiPV");
         const hints = [...new Set([preferredMove, ...preferredMoves].filter(Boolean))].slice(0, MAX_MULTIPV);
         for (const hint of hints) playMove(game, hint);
         new Uint16Array(wasm.memory.buffer, wasm.bridget_hint_ptr(), hints.length).set(hints.map(({ id }) => id));
-        if (verify) wasm.bridget_reserve_verification(movetime * 0.3);
-        id = wasm.bridget_multipv(limit, movetime, width, searchToDeadline ? 0 : depth, multiPV, hints.length,
+        search = () => wasm.bridget_multipv(limit, movetime, width, searchToDeadline ? 0 : depth, multiPV, hints.length,
           ...weights, ...(tempoWeights ?? [0, 0, 0, 0]));
       } else if (tempoWeights) {
-        const search = wasm.bridget_search_with_tempo;
-        if (!search) throw new Error("BRIDGET Wasm engine does not support the tempo evaluation");
+        const searchTempo = wasm.bridget_search_with_tempo;
+        if (!searchTempo) throw new Error("BRIDGET Wasm engine does not support the tempo evaluation");
         const mode = book ? 2 : searchToDeadline ? 1 : 0;
-        if (verify) wasm.bridget_reserve_verification(movetime * 0.3);
-        id = search(limit, movetime, width, depth, preferred, mode, ...weights, ...tempoWeights);
+        search = () => searchTempo(limit, movetime, width, depth, preferred, mode, ...weights, ...tempoWeights);
       } else if (book || searchToDeadline) {
-        const search = book ? wasm.bridget_search_book : wasm.bridget_search_timed;
-        if (verify) wasm.bridget_reserve_verification(movetime * 0.3);
-        id = search(movetime, width, preferred, ...weights);
+        const searchTimed = book ? wasm.bridget_search_book : wasm.bridget_search_timed;
+        search = () => searchTimed(movetime, width, preferred, ...weights);
       } else {
-        id = wasm.bridget_search(limit, movetime, width, depth, ...weights);
+        search = () => wasm.bridget_search(limit, movetime, width, depth, ...weights);
       }
+      const id = runWithProgress(() => {
+        if (verify) wasm.bridget_reserve_verification(movetime * 0.3);
+        return search();
+      }, onProgress);
       const move = moveFromId(id);
       if (!move) throw new Error("Wasm engine returned no legal move");
       playMove(game, move);
@@ -109,6 +160,7 @@ export async function createWasmEngine(bytes, now = () => globalThis.performance
         const remaining = movetime - (now() - start);
         if (remaining > 0) {
           const claim = Math.sign(result.score);
+          onProgress?.({ type: "verification", token: move.token, depth: result.depth, nodes: result.nodes });
           const verification = verifyOutcome(game, move, claim, { movetime: remaining });
           return withVerification(result, { ...verification, preferred: move.token, claim });
         }

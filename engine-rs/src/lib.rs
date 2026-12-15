@@ -11,11 +11,31 @@ mod wasm {
 
     use crate::board::{perft, Catalog, MoveId, State, CATALOG_BYTES, INPUT_BYTES};
     use crate::proof::{verify, Verification};
-    use crate::search::{choose, Limits, Options, Result, BOOK_LINES, MAX_LINES};
+    use crate::search::{
+        choose, display_score, Limits, Options, Progress, Result, BOOK_LINES, MAX_LINES,
+    };
 
     #[link(wasm_import_module = "env")]
     extern "C" {
         fn now_ms() -> f64;
+        fn search_root(
+            depth: u32,
+            id: MoveId,
+            index: usize,
+            total: usize,
+            nodes: u32,
+            score: f64,
+            upper: u32,
+        );
+        fn search_line(
+            depth: u32,
+            nodes: u32,
+            index: usize,
+            total: usize,
+            score: f64,
+            moves: *const MoveId,
+            length: usize,
+        );
     }
 
     thread_local! {
@@ -24,6 +44,7 @@ mod wasm {
         static CATALOG: Catalog = Catalog::new();
         static LAST: RefCell<Result> = RefCell::new(Result::default());
         static VERIFY_RESERVE: Cell<f64> = const { Cell::new(0.0) };
+        static REPORT_PROGRESS: Cell<bool> = const { Cell::new(false) };
         static LAST_PROOF: RefCell<Option<Verification>> = const { RefCell::new(None) };
     }
 
@@ -239,8 +260,14 @@ mod wasm {
         });
     }
 
+    #[no_mangle]
+    pub extern "C" fn bridget_report_progress() {
+        REPORT_PROGRESS.set(true);
+    }
+
     fn run_search(options: Options) -> i32 {
         let reserve = VERIFY_RESERVE.replace(0.0);
+        let progress = REPORT_PROGRESS.replace(false);
         if !(1..=512).contains(&options.width)
             || options.millis.is_nan()
             || options.millis < 0.0
@@ -257,7 +284,63 @@ mod wasm {
                     return Result::default();
                 };
                 // The host clock only reads performance.now() and does not mutate WASM memory.
-                choose(&game, catalog, options, reserve, || unsafe { now_ms() })
+                choose(
+                    &game,
+                    catalog,
+                    options,
+                    reserve,
+                    |event| {
+                        if !progress {
+                            return;
+                        }
+                        // The host reads each move slice during the callback.
+                        unsafe {
+                            match event {
+                                Progress::Root {
+                                    depth,
+                                    id,
+                                    index,
+                                    total,
+                                    nodes,
+                                    score,
+                                } => {
+                                    let (value, upper) = score
+                                        .map_or((f64::NAN, false), |(value, upper)| {
+                                            (display_score(value), upper)
+                                        });
+                                    search_root(
+                                        depth,
+                                        id,
+                                        index,
+                                        total,
+                                        nodes,
+                                        value,
+                                        u32::from(upper),
+                                    );
+                                }
+                                Progress::Depth {
+                                    depth,
+                                    nodes,
+                                    lines,
+                                } => {
+                                    for (index, (line, score)) in lines.iter().enumerate() {
+                                        let moves = line.moves();
+                                        search_line(
+                                            depth,
+                                            nodes,
+                                            index,
+                                            lines.len(),
+                                            display_score(*score),
+                                            moves.as_ptr(),
+                                            moves.len(),
+                                        );
+                                    }
+                                }
+                            }
+                        }
+                    },
+                    || unsafe { now_ms() },
+                )
             })
         });
         let best = result.best.map_or(-1, i32::from);
@@ -360,7 +443,7 @@ mod tests {
     use std::cell::Cell;
 
     use crate::board::{bridges, perft, Catalog, State, INPUT_BYTES};
-    use crate::search::{choose, Limits, Options};
+    use crate::search::{choose, Limits, Options, Progress};
 
     fn initial(catalog: &Catalog) -> State {
         let mut bytes = [0u8; INPUT_BYTES];
@@ -401,7 +484,7 @@ mod tests {
                 multipv: 0,
                 preferred: Vec::new(),
             };
-            let result = choose(&game, &catalog, options, 0.0, || 0.0);
+            let result = choose(&game, &catalog, options, 0.0, |_| {}, || 0.0);
             assert!(game.legal_moves(&catalog).contains(&result.best.unwrap()));
             assert!(result.nodes <= 90);
             assert_eq!(result.depth == 0, millis == 0.0);
@@ -423,9 +506,14 @@ mod tests {
             multipv: 0,
             preferred: Vec::new(),
         };
-        let result = choose(&game, &catalog, options, 0.0, || {
-            clock.replace(clock.get() + 1.0)
-        });
+        let result = choose(
+            &game,
+            &catalog,
+            options,
+            0.0,
+            |_| {},
+            || clock.replace(clock.get() + 1.0),
+        );
         assert!(clock.get() >= 700.0);
         assert!(result.statistics.table_cutoffs > 0);
         assert!(result.depth > 1);
@@ -446,9 +534,46 @@ mod tests {
             multipv: crate::search::BOOK_LINES,
             preferred: Vec::new(),
         };
-        let result = choose(&game, &catalog, options, 0.0, || {
-            clock.replace(clock.get() + 1.0)
-        });
+        let legal = game.legal_moves(&catalog);
+        let mut depth_reported = 0;
+        let mut roots_reported = 0;
+        let result = choose(
+            &game,
+            &catalog,
+            options,
+            0.0,
+            |event| match event {
+                Progress::Root {
+                    depth,
+                    id,
+                    index,
+                    total,
+                    nodes,
+                    score,
+                } => {
+                    assert_eq!(depth, depth_reported + 1);
+                    assert!(legal.contains(&id) && (1..=total).contains(&index));
+                    if let Some((value, upper)) = score {
+                        assert!(value.is_finite() && nodes > 0);
+                        assert!(!upper || index > 1);
+                    }
+                    roots_reported += 1;
+                }
+                Progress::Depth {
+                    depth,
+                    nodes,
+                    lines,
+                } => {
+                    assert_eq!(depth, depth_reported + 1);
+                    assert!(nodes > 0 && !lines.is_empty());
+                    assert!(legal.contains(&lines[0].0.moves()[0]));
+                    depth_reported = depth;
+                }
+            },
+            || clock.replace(clock.get() + 1.0),
+        );
+        assert!(roots_reported > 0);
+        assert_eq!(depth_reported, result.depth);
         let lines = result.lines;
         assert_eq!(lines.len(), crate::search::BOOK_LINES);
         assert_eq!(Some(lines[0].0[0]), result.best);

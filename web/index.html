@@ -15,6 +15,7 @@
       <nav aria-label="モード" data-en-label="Mode">
         <button type="button" class="tab" id="play-tab" aria-pressed="true" data-en="Play">対局</button>
         <button type="button" class="tab" id="replay-tab" aria-pressed="false" data-en="Replay">棋譜</button>
+        <button type="button" class="tab" id="analysis-tab" aria-pressed="false" aria-controls="analysis-panel" data-en="Analyze">検討</button>
         <button type="button" class="tab" id="study-tab" aria-pressed="false" aria-controls="study-panel" data-en="Book">定跡</button>
       </nav>
       <div class="header-links">
@@ -171,6 +172,53 @@
           </div>
         </div>
         <ol id="move-list" class="move-list" aria-label="着手一覧" data-en-label="Move list"></ol>
+      </section>
+
+      <section class="panel" id="analysis-panel" aria-label="局面検討" data-en-label="Position analysis" hidden>
+        <div class="analysis-section">
+          <div class="analysis-buttons">
+            <button type="button" id="analysis-start" class="quiet analysis-primary" data-en="Analyze (15 s)">検討（15秒）</button>
+            <button type="button" id="analysis-stop" class="quiet" data-en="Stop">停止</button>
+            <button type="button" id="analysis-best" class="quiet" data-en="Play AI move">AIの手で進む</button>
+          </div>
+          <p id="analysis-progress" class="analysis-progress" role="status"></p>
+          <p id="analysis-reading" class="analysis-reading"></p>
+          <p id="analysis-recent" class="analysis-recent"></p>
+          <ul id="analysis-candidates" class="analysis-candidates" aria-label="候補手と黒視点の評価" data-en-label="Candidate moves and scores from Black's perspective" hidden></ul>
+        </div>
+        <div class="analysis-section analysis-stocks" role="group" aria-label="残り駒" data-en-label="Pieces left">
+          <div class="piece-stock">
+            <h3><span class="dot black" aria-hidden="true"></span><span id="analysis-black-stock-label">黒</span></h3>
+            <div id="analysis-black-stock" class="piece-picker" role="group" aria-labelledby="analysis-black-stock-label"></div>
+          </div>
+          <div class="piece-stock">
+            <h3><span class="dot white" aria-hidden="true"></span><span id="analysis-white-stock-label">白</span></h3>
+            <div id="analysis-white-stock" class="piece-picker" role="group" aria-labelledby="analysis-white-stock-label"></div>
+          </div>
+        </div>
+        <div class="analysis-section">
+          <h2 data-en="Variations">変化手順</h2>
+          <div class="analysis-buttons">
+            <button type="button" id="analysis-root" class="quiet" data-en="Initial position">初期局面</button>
+            <button type="button" id="analysis-back" class="quiet" data-en="Back">1手戻る</button>
+            <button type="button" id="analysis-next" class="quiet" data-en="Forward">1手進む</button>
+          </div>
+          <div id="analysis-tree" class="analysis-tree" aria-label="着手の分岐" data-en-label="Move tree" hidden></div>
+        </div>
+        <details id="analysis-manual" class="analysis-section">
+          <summary data-en="Place a piece">自分で駒を置く</summary>
+          <label class="analysis-piece-choice"><span data-en="Piece">駒</span>
+            <select id="analysis-piece"><option value="0">L</option><option value="1">S</option><option value="2">T</option><option value="3">O</option></select>
+          </label>
+          <p id="analysis-place-hint" class="hint"></p>
+          <div id="analysis-orientation" class="orientation" hidden>
+            <button type="button" class="quiet" id="analysis-prev-orientation" aria-label="前の向き" data-en-label="Previous orientation">‹</button>
+            <span id="analysis-orientation-count"></span>
+            <button type="button" class="quiet" id="analysis-next-orientation" aria-label="次の向き" data-en-label="Next orientation">›</button>
+          </div>
+          <button type="button" id="analysis-commit" class="primary" data-en="Place piece">この向きで置く</button>
+          <button type="button" id="analysis-pass" class="quiet" data-en="Pass" hidden>パス</button>
+        </details>
       </section>
 
       <section class="panel" id="study-panel" aria-labelledby="study-title" hidden>

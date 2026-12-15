@@ -314,6 +314,56 @@ span.piece-tile strong { font-size: 14px; }
 .study-candidates button:hover, .study-candidates button:focus-visible { background: #e2edd9; }
 .study-proof { display: block; padding: 0 5px 4px; color: var(--muted); white-space: normal; }
 
+.analysis-section { padding: 14px 16px; }
+.analysis-section + .analysis-section { border-top: 1px solid var(--line); }
+.analysis-stocks { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+.analysis-stocks .piece-stock { margin-top: 0; }
+.analysis-buttons { display: flex; flex-wrap: wrap; gap: 5px; }
+.analysis-section h2 + .analysis-buttons { margin-top: 8px; }
+.analysis-buttons .analysis-primary { background: var(--accent); color: var(--light); border-color: var(--accent); }
+.analysis-buttons .analysis-primary:not(:disabled):hover { background: #194636; }
+.analysis-progress, .analysis-reading, .analysis-recent { margin-top: 8px; line-height: 1.45; font-size: 12px; }
+.analysis-progress { font-weight: 650; }
+.analysis-reading { color: var(--accent); }
+.analysis-recent { color: var(--muted); }
+.analysis-reading:empty, .analysis-recent:empty { display: none; }
+.analysis-candidates { list-style: none; margin: 9px 0 0; padding: 0; }
+.analysis-candidates li { border-top: 1px solid var(--line); }
+.analysis-candidates button {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 8px;
+  width: 100%;
+  min-height: 38px;
+  border: 0;
+  border-radius: 5px;
+  padding: 5px 4px;
+  text-align: left;
+  background: transparent;
+  font-size: 12px;
+}
+.analysis-candidates button strong { color: var(--accent); overflow-wrap: anywhere; }
+.analysis-candidates button span { flex: 0 1 auto; text-align: right; font-variant-numeric: tabular-nums; }
+.analysis-candidates small {
+  display: block;
+  padding: 0 4px 6px;
+  color: var(--muted);
+  font-size: 11px;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+.analysis-tree { max-height: 270px; overflow: auto; margin-top: 8px; }
+.analysis-tree ul { list-style: none; padding: 0; margin: 0; }
+.analysis-tree ul.analysis-branch { border-inline-start: 1px solid var(--line); padding-inline-start: 8px; margin-inline-start: 6px; }
+.analysis-tree button { width: 100%; text-align: left; border: 0; background: transparent; padding: 5px; border-radius: 4px; font-size: 12px; overflow-wrap: anywhere; }
+.analysis-tree .analysis-on-path { color: var(--accent); }
+.analysis-candidates button:hover, .analysis-tree button:hover, .analysis-tree [aria-current="step"] { background: #e2edd9; }
+.analysis-tree [aria-current="step"] { font-weight: 700; }
+.analysis-section summary { cursor: pointer; font-size: 14px; font-weight: 650; }
+.analysis-piece-choice { display: flex; align-items: center; gap: 10px; margin-top: 9px; font-size: 13px; }
+.analysis-piece-choice select { min-width: 70px; border: 1px solid var(--line); border-radius: 5px; padding: 4px; background: #fffef8; }
+
 .guide { max-width: 1060px; margin: auto; padding: clamp(24px, 4vw, 50px) 22px 42px; }
 .guide-play-links { align-self: center; margin-left: auto; gap: 16px; font-size: 14px; }
 .guide-columns { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 18px; margin: 20px 0; }

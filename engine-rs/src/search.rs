@@ -38,7 +38,7 @@ pub(crate) struct Statistics {
 }
 
 #[derive(Clone, Copy)]
-struct Variation {
+pub(crate) struct Variation {
     moves: [MoveId; MAX_PLIES],
     len: usize,
 }
@@ -57,9 +57,25 @@ impl Variation {
         result
     }
 
-    fn moves(&self) -> &[MoveId] {
+    pub(crate) fn moves(&self) -> &[MoveId] {
         &self.moves[..self.len]
     }
+}
+
+pub(crate) enum Progress<'a> {
+    Root {
+        depth: u32,
+        id: MoveId,
+        index: usize,
+        total: usize,
+        nodes: u32,
+        score: Option<(f64, bool)>,
+    },
+    Depth {
+        depth: u32,
+        nodes: u32,
+        lines: &'a [(Variation, f64)],
+    },
 }
 
 #[derive(Default)]
@@ -192,7 +208,7 @@ fn decisive(score: f64) -> bool {
     score.abs() >= win_score(MAX_PLIES)
 }
 
-fn display_score(score: f64) -> f64 {
+pub(crate) fn display_score(score: f64) -> f64 {
     if decisive(score) {
         WIN.copysign(score)
     } else {
@@ -835,6 +851,7 @@ pub(crate) fn choose(
     catalog: &Catalog,
     mut options: Options,
     verify_reserve: f64,
+    mut report: impl FnMut(Progress),
     now: impl Fn() -> f64,
 ) -> Result {
     let deadline = now() + options.millis;
@@ -975,7 +992,16 @@ pub(crate) fn choose(
         let mut candidate = principal;
         let mut completed = true;
         let mut lines: Vec<(Variation, f64)> = Vec::new();
-        for entry in &root {
+        for (index, entry) in root.iter().enumerate() {
+            let progress = |score, nodes| Progress::Root {
+                depth: horizon,
+                id: entry.id,
+                index: index + 1,
+                total: root.len(),
+                nodes,
+                score,
+            };
+            report(progress(None, search.nodes));
             let cutoff = if multipv {
                 lines
                     .get(line_count - 1)
@@ -1013,6 +1039,7 @@ pub(crate) fn choose(
                 completed = false;
                 break;
             };
+            report(progress(Some((-reply, -reply <= cutoff)), search.nodes));
             if -reply > best {
                 best = -reply;
                 candidate = entry.id;
@@ -1041,6 +1068,11 @@ pub(crate) fn choose(
         score = Some(best);
         completed_depth = horizon;
         completed_lines = lines;
+        report(Progress::Depth {
+            depth: horizon,
+            nodes: search.nodes,
+            lines: &completed_lines,
+        });
         if timed && verify_reserve > 0.0 {
             search.deadline = if decisive(best) {
                 verification_start
