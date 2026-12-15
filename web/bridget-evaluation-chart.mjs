@@ -1,8 +1,11 @@
 import { WIN } from "./bridget-ai.mjs";
-import { translate } from "./bridget-language.mjs";
+import { outcomeLabel, translate } from "./bridget-language.mjs";
 import { recordedEvaluations } from "./bridget-records.mjs";
+import { isOutcomeBounds } from "./bridget-verification.mjs";
 
 const SIDE_KEYS = ["evalBlackAI", "evalWhiteAI"];
+const proved = (entry) => isOutcomeBounds(entry?.bounds) && entry.bounds[0] === entry.bounds[1];
+const plottedScore = (entry) => proved(entry) ? entry.bounds[0] * WIN : entry?.score;
 
 function drawLines(canvas, evaluations, scale) {
   const width = canvas.clientWidth;
@@ -33,26 +36,27 @@ function drawLines(canvas, evaluations, scale) {
     // Black plays the odd moves and White plays the even moves, including forced passes.
     for (let index = side; index < evaluations.length; index += 2) {
       const entry = evaluations[index];
-      if (!entry) {
+      const score = plottedScore(entry);
+      if (!Number.isFinite(score)) {
         connected = false;
         continue;
       }
       const x = (index + 0.5) * segment;
-      const decisive = Math.abs(entry.score) === WIN;
-      const factor = decisive ? Math.sign(entry.score) : entry.score / scale;
+      const decisive = Math.abs(score) === WIN;
+      const factor = decisive ? Math.sign(score) : score / scale;
       const y = height / 2 - factor * (height / 2 - 8);
       if (connected) context.lineTo(x, y);
       else context.moveTo(x, y);
       connected = true;
-      points.push({ x, y, decisive, book: entry.source === "opening-book" });
+      points.push({ x, y, proved: proved(entry), book: entry.source === "opening-book" });
     }
     context.stroke();
 
     context.setLineDash([]);
     context.lineWidth = 1.5;
-    for (const { x, y, decisive, book } of points) {
+    for (const { x, y, proved, book } of points) {
       context.beginPath();
-      if (decisive) {
+      if (proved) {
         context.moveTo(x, y - 4);
         context.lineTo(x + 4, y);
         context.lineTo(x, y + 4);
@@ -113,7 +117,7 @@ export function createEvaluationChart(section, onSelect) {
       lastScored = evaluations.findLastIndex(Boolean) + 1;
       if (lastScored) {
         const magnitude = Math.max(1, ...evaluations.map((entry) => {
-          const value = Math.abs(entry?.score ?? 0);
+          const value = Math.abs(plottedScore(entry) ?? 0);
           return value === WIN ? 0 : value;
         }));
         const step = 10 ** Math.floor(Math.log10(magnitude));
@@ -128,9 +132,12 @@ export function createEvaluationChart(section, onSelect) {
           const ply = index + 1;
           if (!entry) return t("evalMissing", { ply });
           const source = t(entry.source === "opening-book" ? "evalBook" : "evalSearch");
-          const score = Math.abs(entry.score) === WIN
+          const estimate = Math.abs(entry.score) === WIN
             ? t(entry.score > 0 ? "evalBlackWin" : "evalWhiteWin")
-            : number.format(entry.score);
+            : entry.score === null ? "" : number.format(entry.score);
+          const result = isOutcomeBounds(entry.bounds) ? outcomeLabel(t, entry.bounds) : "";
+          const score = result && proved(entry) && plottedScore(entry) === entry.score
+            ? result : [result, estimate].filter(Boolean).join(" · ");
           return t("evalPoint", { ply, side: t(SIDE_KEYS[index % 2]), score, source, depth: entry.depth });
         });
         const buttons = evaluations.map((entry, index) => {

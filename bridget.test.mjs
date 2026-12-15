@@ -94,8 +94,10 @@ test("the long-search book retains search scores and maps deep entries to any bo
   const entries = shards.flatMap((shard) => Object.values(shard.positions));
   assert.equal(entries.length, manifest.positions);
   assert.equal(entries.reduce((count, entry) => count + entry.length - 1, 0), manifest.candidates);
-  assert.equal(entries.reduce((count, [, ...lines]) => count + lines.filter(([, score]) => score === null).length, 0),
+  assert.equal(entries.reduce((count, [, ...lines]) => count + lines.filter(([, score, rank]) => score === null && rank !== null).length, 0),
     manifest.backedOnly ?? 0);
+  assert.equal(entries.reduce((count, [, ...lines]) => count + lines.filter(([, , , bounds]) => bounds).length, 0),
+    manifest.bounded ?? 0);
   assert.ok(manifest.positions > 20_000);
 
   const initial = newGame();
@@ -113,6 +115,9 @@ test("the long-search book retains search scores and maps deep entries to any bo
   const backedOnly = { [initialKey]: [9, [candidates[0].move.id, null, 90]] };
   assert.equal(studyContinuations(backedOnly, initial)[0].rank, 90);
   assert.equal(studyBookChoice(backedOnly, initial).score, null);
+  const proofOnly = { [initialKey]: [9, [candidates[0].move.id, WIN, WIN], [candidates[1].move.id, null, null, [0, 0]]] };
+  assert.equal(studyContinuations(proofOnly, initial)[0].score, null);
+  assert.deepEqual(studyBookChoice(proofOnly, initial).bounds, [0, 0]);
 
   const prefix = ["O@c3.1,c3.2,d3.1,d3.2", "T@e3.1,e4.1,e4.2,e5.1", "L@e4.3,f4.1,f4.2,f4.3",
     "L@c3.3,c4.1,c4.2,c4.3", "T@b2.1,c2.1,c2.2,d2.1", "L@c1.1,c1.2,c1.3,c2.3"].map(parseMove);
@@ -481,6 +486,38 @@ test("both engines prefer four plies to a faster forced loss", async () => {
   const { lines } = engine.chooseMove(game, { ...options, multiPV: 6 });
   assert.deepEqual(lines.map(({ move }) => values.get(move)),
     [-WIN + 4, -WIN + 4, -WIN + 4, -WIN + 3, -WIN + 3, -WIN + 3]);
+});
+
+test("timed verification finds the omitted drawing defence and keeps the selective estimate", async () => {
+  const moves = [
+    "O@d2.1,d2.2,e2.1,e2.2", "T@c1.1,c2.1,c2.2,c3.1", "T@c1.2,d1.1,d1.2,d1.3",
+    "T@d5.1,c6.1,d6.1,e6.1", "T@c5.1,c5.2,c5.3,c6.2", "L@d2.3,d3.1,d3.2,d3.3",
+    "T@d6.2,d7.1,d7.2,d7.3", "T@e5.1,f5.1,f5.2,g5.1", "T@e4.1,e4.2,e4.3,e5.2",
+    "S@a3.1,b3.1,b4.1,c4.1", "O@a1.1,b1.1,a2.1,b2.1", "S@a4.1,a5.1,b5.1,b6.1",
+    "S@e1.1,f1.1,f2.1,g2.1", "L@e1.2,f1.2,g1.1,g1.2", "L@e3.1,f3.1,f3.2,f3.3",
+    "T@a6.1,a7.1,b7.1,a8.1", "S@a8.2,a8.3,b8.1,b8.2", "L@c7.1,c8.1,d8.1,e8.1",
+    "L@d8.2,e8.2,f8.1,f8.2", "O@h1.1,h1.2,h2.1,h2.2", "S@f7.1,g7.1,g8.1,h8.1",
+    "S@h6.1,h7.1,h7.2,h8.2", "L@h2.3,h3.1,h3.2,h3.3",
+  ];
+  const { game } = replay({ ...makeRecord(), moves });
+  const bytes = await readFile(new URL("./web/engines/bridget-engine.wasm", import.meta.url));
+  const engine = await createWasmEngine(bytes, () => 0);
+  const evaluation = modelOptions(JSON.parse(await readFile(new URL(`./web/models/${BROWSER_MODEL_ID}.json`, import.meta.url))));
+  const options = { ...evaluation, width: 22, movetime: 55000, searchToDeadline: true, verifyDecisive: true };
+  const result = engine.chooseMove(game, options);
+  assert.equal(result.move.token, "S@h5.1,h5.2,h6.2,h6.3");
+  assert.equal(result.estimate, WIN);
+  assert.deepEqual(result.verification.bounds, [0, 0]);
+  assert.deepEqual(result.verification.moveBounds, [0, 0]);
+  const { preferred, claim, nodes } = result.verification;
+  assert.deepEqual(engine.verifyOutcome(game, parseMove(preferred), claim, { nodes }).bounds, [0, 0]);
+  assert.deepEqual(engine.verifyOutcome(game, parseMove(preferred), claim, { nodes: 0 }).bounds, [-1, 1]);
+  const next = playMove(game, result.move);
+  const drawingReplies = legalMoves(next).filter(move => solve(playMove(next, move)).value === 0);
+  assert.deepEqual(drawingReplies.map(({ token }) => token), ["L@h4.1,h4.2,h4.3,h5.3"]);
+  const saved = recordEvaluation({ ...result, bounds: result.verification.moveBounds }, WHITE);
+  assert.equal(saved.score, -WIN);
+  assert.deepEqual(saved.bounds, [0, 0]);
 });
 
 test("the Rust search retains the only defense to a one-move bridge inside the tree", async () => {

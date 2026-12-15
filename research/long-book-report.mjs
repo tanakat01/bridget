@@ -5,6 +5,8 @@ import { join, resolve } from "node:path";
 import { replay } from "../web/bridget-records.mjs";
 import { BLACK, canonicalPosition, inverseSymmetry, legalMoves, parseMove, playMove, positionKey, transformMove } from "../web/bridget-rules.mjs";
 import { solve, verifyWinInTwo } from "../web/bridget-solver.mjs";
+import { blackBounds } from "../web/bridget-verification.mjs";
+import { createWasmEngine } from "../web/bridget-wasm.mjs";
 
 if (process.argv.length !== 3) throw new Error("Usage: node research/long-book-report.mjs run-directory");
 const directory = resolve(process.argv[2]);
@@ -62,6 +64,11 @@ for (const { prefix, child, pv } of pvSample) {
   moves.reduce(playMove, game);
 }
 
+const proofEngine = status.state === "weakly-solved"
+  && sql(`SELECT 1 AS found FROM positions WHERE json_extract(proof,'$.method')='exhaustive-wasm' LIMIT 1`).length
+  ? await createWasmEngine(await readFile(join(directory, "engine.wasm")), () => 0)
+  : null;
+
 function verifyRootProof() {
   const seen = new Set();
   function verify(key, bound, target) {
@@ -85,6 +92,9 @@ function verifyRootProof() {
         } else {
           assert.ok(verifyWinInTwo(game, proof.certificate));
         }
+      } else if (proof?.method === "exhaustive-wasm") {
+        const result = proofEngine.verifyOutcome(game, parseMove(proof.preferred), proof.claim, { nodes: proof.nodes });
+        assert.ok(sufficient(blackBounds(result.bounds, game.turn)[lower ? 0 : 1]));
       } else {
         assert.equal(proof?.method, "exhaustive-minimax");
         const result = solve(game, { nodes: proof.nodes + 1 });

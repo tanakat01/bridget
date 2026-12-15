@@ -1,5 +1,7 @@
 #[cfg(any(test, target_arch = "wasm32"))]
 mod board;
+#[cfg(target_arch = "wasm32")]
+mod proof;
 #[cfg(any(test, target_arch = "wasm32"))]
 mod search;
 
@@ -8,6 +10,7 @@ mod wasm {
     use std::cell::{Cell, RefCell};
 
     use crate::board::{perft, Catalog, MoveId, State, CATALOG_BYTES, INPUT_BYTES};
+    use crate::proof::{verify, Verification};
     use crate::search::{choose, Limits, Options, Result, BOOK_LINES, MAX_LINES};
 
     #[link(wasm_import_module = "env")]
@@ -20,6 +23,8 @@ mod wasm {
         static HINTS: Cell<[MoveId; MAX_LINES]> = const { Cell::new([0; MAX_LINES]) };
         static CATALOG: Catalog = Catalog::new();
         static LAST: RefCell<Result> = RefCell::new(Result::default());
+        static VERIFY_RESERVE: Cell<f64> = const { Cell::new(0.0) };
+        static LAST_PROOF: RefCell<Option<Verification>> = const { RefCell::new(None) };
     }
 
     #[no_mangle]
@@ -223,7 +228,19 @@ mod wasm {
         })
     }
 
+    // This applies to one search call. Older hosts can continue to use the ABI
+    // without reserving any of their search budget.
+    #[no_mangle]
+    pub extern "C" fn bridget_reserve_verification(millis: f64) {
+        VERIFY_RESERVE.set(if millis.is_finite() {
+            millis.max(0.0)
+        } else {
+            0.0
+        });
+    }
+
     fn run_search(options: Options) -> i32 {
+        let reserve = VERIFY_RESERVE.replace(0.0);
         if !(1..=512).contains(&options.width)
             || options.millis.is_nan()
             || options.millis < 0.0
@@ -240,7 +257,7 @@ mod wasm {
                     return Result::default();
                 };
                 // The host clock only reads performance.now() and does not mutate WASM memory.
-                choose(&game, catalog, options, || unsafe { now_ms() })
+                choose(&game, catalog, options, reserve, || unsafe { now_ms() })
             })
         });
         let best = result.best.map_or(-1, i32::from);
@@ -261,6 +278,53 @@ mod wasm {
     #[no_mangle]
     pub extern "C" fn bridget_score() -> f64 {
         LAST.with_borrow(|result| result.score.unwrap_or(f64::NAN))
+    }
+
+    #[no_mangle]
+    pub extern "C" fn bridget_verify(preferred: i32, claim: i32, nodes: u32, millis: f64) -> i32 {
+        LAST_PROOF.replace(None);
+        if !matches!(claim, -1 | 1) || millis.is_nan() || millis <= 0.0 {
+            return -1;
+        }
+        let Ok(preferred) = MoveId::try_from(preferred) else {
+            return -1;
+        };
+        CATALOG.with(|catalog| {
+            INPUT.with(|input| {
+                let Some(game) = State::from_bytes(&input.get(), catalog) else {
+                    return -1;
+                };
+                if !game.legal_moves(catalog).contains(&preferred) {
+                    return -1;
+                }
+                let result = verify(
+                    &game,
+                    catalog,
+                    preferred,
+                    claim == 1,
+                    nodes,
+                    millis,
+                    || unsafe { now_ms() },
+                );
+                let witness = i32::from(result.witness);
+                LAST_PROOF.replace(Some(result));
+                witness
+            })
+        })
+    }
+
+    #[no_mangle]
+    pub extern "C" fn bridget_proof_field(index: u32) -> i32 {
+        LAST_PROOF.with_borrow(|proof| {
+            proof.as_ref().map_or(0, |proof| match index {
+                0 => i32::from(proof.bounds[0]),
+                1 => i32::from(proof.bounds[1]),
+                2 => i32::from(proof.move_bounds[0]),
+                3 => i32::from(proof.move_bounds[1]),
+                4 => proof.nodes as i32,
+                _ => 0,
+            })
+        })
     }
 
     #[no_mangle]
@@ -337,7 +401,7 @@ mod tests {
                 multipv: 0,
                 preferred: Vec::new(),
             };
-            let result = choose(&game, &catalog, options, || 0.0);
+            let result = choose(&game, &catalog, options, 0.0, || 0.0);
             assert!(game.legal_moves(&catalog).contains(&result.best.unwrap()));
             assert!(result.nodes <= 90);
             assert_eq!(result.depth == 0, millis == 0.0);
@@ -359,7 +423,7 @@ mod tests {
             multipv: 0,
             preferred: Vec::new(),
         };
-        let result = choose(&game, &catalog, options, || {
+        let result = choose(&game, &catalog, options, 0.0, || {
             clock.replace(clock.get() + 1.0)
         });
         assert!(clock.get() >= 700.0);
@@ -382,7 +446,7 @@ mod tests {
             multipv: crate::search::BOOK_LINES,
             preferred: Vec::new(),
         };
-        let result = choose(&game, &catalog, options, || {
+        let result = choose(&game, &catalog, options, 0.0, || {
             clock.replace(clock.get() + 1.0)
         });
         let lines = result.lines;

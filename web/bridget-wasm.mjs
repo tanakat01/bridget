@@ -1,5 +1,6 @@
-import { DEFAULT_WEIGHTS } from "./bridget-ai.mjs";
+import { DEFAULT_WEIGHTS, WIN } from "./bridget-ai.mjs";
 import { moveFromId, playMove } from "./bridget-rules.mjs";
+import { withVerification } from "./bridget-verification.mjs";
 
 const CELLS = 64;
 const INPUT_BYTES = CELLS + 8 + 2;
@@ -36,12 +37,26 @@ export async function createWasmEngine(bytes, now = () => globalThis.performance
     input[CELLS + 9] = game.ply;
   }
 
+  function verifyOutcome(game, preferred, claim, { nodes = MAX_NODES, movetime = Infinity } = {}) {
+    if (!wasm.bridget_verify) throw new Error("BRIDGET Wasm engine does not support proof search");
+    playMove(game, preferred);
+    setPosition(game);
+    const id = wasm.bridget_verify(preferred.id, claim, Math.min(nodes, MAX_NODES), movetime);
+    const move = moveFromId(id);
+    if (!move) throw new Error("Wasm verifier returned no legal move");
+    const field = wasm.bridget_proof_field;
+    return { move, bounds: [field(0), field(1)], moveBounds: [field(2), field(3)], nodes: field(4) >>> 0 };
+  }
+
   return {
     chooseMove(game, {
       nodes = 450, movetime = Infinity, width = 14, depth = 5, weights = DEFAULT_WEIGHTS,
       searchToDeadline = false, preferredMove, book = false, multiPV, preferredMoves = [], tempoWeights, statistics = false,
+      verifyDecisive = false,
     } = {}) {
       if (game.outcome) return { move: null, nodes: 0, depth: 0, ...((book || multiPV) && { lines: [] }) };
+      const verify = searchToDeadline && verifyDecisive && !!wasm.bridget_verify;
+      const start = verify ? now() : 0;
       setPosition(game);
       const limit = Math.min(nodes, MAX_NODES);
       const preferred = preferredMove?.id ?? -1;
@@ -52,15 +67,18 @@ export async function createWasmEngine(bytes, now = () => globalThis.performance
         const hints = [...new Set([preferredMove, ...preferredMoves].filter(Boolean))].slice(0, MAX_MULTIPV);
         for (const hint of hints) playMove(game, hint);
         new Uint16Array(wasm.memory.buffer, wasm.bridget_hint_ptr(), hints.length).set(hints.map(({ id }) => id));
+        if (verify) wasm.bridget_reserve_verification(movetime * 0.3);
         id = wasm.bridget_multipv(limit, movetime, width, searchToDeadline ? 0 : depth, multiPV, hints.length,
           ...weights, ...(tempoWeights ?? [0, 0, 0, 0]));
       } else if (tempoWeights) {
         const search = wasm.bridget_search_with_tempo;
         if (!search) throw new Error("BRIDGET Wasm engine does not support the tempo evaluation");
         const mode = book ? 2 : searchToDeadline ? 1 : 0;
+        if (verify) wasm.bridget_reserve_verification(movetime * 0.3);
         id = search(limit, movetime, width, depth, preferred, mode, ...weights, ...tempoWeights);
       } else if (book || searchToDeadline) {
         const search = book ? wasm.bridget_search_book : wasm.bridget_search_timed;
+        if (verify) wasm.bridget_reserve_verification(movetime * 0.3);
         id = search(movetime, width, preferred, ...weights);
       } else {
         id = wasm.bridget_search(limit, movetime, width, depth, ...weights);
@@ -87,8 +105,17 @@ export async function createWasmEngine(bytes, now = () => globalThis.performance
           result.lines.push(line);
         }
       }
+      if (verify && Math.abs(result.score) === WIN) {
+        const remaining = movetime - (now() - start);
+        if (remaining > 0) {
+          const claim = Math.sign(result.score);
+          const verification = verifyOutcome(game, move, claim, { movetime: remaining });
+          return withVerification(result, { ...verification, preferred: move.token, claim });
+        }
+      }
       return result;
     },
+    verifyOutcome,
     perft(game, depth) {
       setPosition(game);
       return wasm.bridget_perft(depth);

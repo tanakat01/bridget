@@ -312,6 +312,7 @@ span.piece-tile strong { font-size: 14px; }
   text-align: left;
 }
 .study-candidates button:hover, .study-candidates button:focus-visible { background: #e2edd9; }
+.study-proof { display: block; padding: 0 5px 4px; color: var(--muted); white-space: normal; }
 
 .guide { max-width: 1060px; margin: auto; padding: clamp(24px, 4vw, 50px) 22px 42px; }
 .guide-play-links { align-self: center; margin-left: auto; gap: 16px; font-size: 14px; }

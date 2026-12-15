@@ -64,11 +64,25 @@ const messages = {
   evalWhiteAI: ["白AI", "White AI"],
   evalBook: ["定跡", "Opening book"],
   evalSearch: ["探索", "Search"],
-  evalBlackWin: ["黒勝ちの評価", "Black win score"],
-  evalWhiteWin: ["白勝ちの評価", "White win score"],
+  evalBlackWin: ["黒勝ち推定（未証明）", "Black win estimate (unproven)"],
+  evalWhiteWin: ["白勝ち推定（未証明）", "White win estimate (unproven)"],
+  evalProvedBlack: ["黒勝ち（証明済み）", "Black win (proven)"],
+  evalProvedWhite: ["白勝ち（証明済み）", "White win (proven)"],
+  evalProvedDraw: ["引き分け（証明済み）", "Draw (proven)"],
+  evalBlackNonLoss: ["黒は引き分け以上", "Black can avoid loss"],
+  evalWhiteNonLoss: ["白は引き分け以上", "White can avoid loss"],
   evalStart: ["対局開始前", "Initial position"],
 };
 
 export function translate(language, key, values = {}) {
   return messages[key][Number(language === "en")].replace(/\{(\w+)\}/g, (_, name) => values[name]);
+}
+
+export function outcomeLabel(t, bounds) {
+  if (bounds?.[0] === 1) return t("evalProvedBlack");
+  if (bounds?.[1] === -1) return t("evalProvedWhite");
+  if (bounds?.[0] === 0 && bounds[1] === 0) return t("evalProvedDraw");
+  if (bounds?.[0] === 0) return t("evalBlackNonLoss");
+  if (bounds?.[1] === 0) return t("evalWhiteNonLoss");
+  return "";
 }

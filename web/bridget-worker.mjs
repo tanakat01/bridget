@@ -4,6 +4,7 @@ import { BROWSER_MODEL_ID, LEGACY_BROWSER_MODEL_ID, REFERENCE_MODEL_ID, modelOpt
 import { makeRecord, replay } from "./bridget-records.mjs";
 import { STUDY_BOOK_ID, loadStudyShard, studyBookChoice, studyShard } from "./bridget-study-book.mjs";
 import { WASM_SEARCH_LIMITS, loadWasmEngine } from "./bridget-wasm.mjs";
+import { verifyWithJavaScript } from "./bridget-verification.mjs";
 
 const models = new Map();
 const books = new Map();
@@ -28,9 +29,11 @@ self.onmessage = async ({ data }) => {
       const placed = studyShard(game);
       if (!studyShards.has(placed)) studyShards.set(placed, loadStudyShard(placed).catch(() => null));
       const choice = studyBookChoice(await studyShards.get(placed), game, data.seed);
-      if (choice && choice.score !== -WIN && choice.rank !== -WIN) {
-        const { move, score, depth } = choice;
-        self.postMessage({ id: data.id, token: move.token, score, depth, backend: "opening-book", book: STUDY_BOOK_ID });
+      const provedNonLoss = choice?.bounds?.[0] >= 0 && choice.bounds[0] === choice.bounds[1];
+      const decisiveEstimate = Math.abs(choice?.score) === WIN || Math.abs(choice?.rank) === WIN;
+      if (choice && (provedNonLoss || (!decisiveEstimate && choice.bounds?.[1] !== -1))) {
+        const { move, score, depth, bounds } = choice;
+        self.postMessage({ id: data.id, token: move.token, score, depth, bounds, backend: "opening-book", book: STUDY_BOOK_ID });
         return;
       }
       preferredMove = choice?.move;
@@ -62,16 +65,25 @@ self.onmessage = async ({ data }) => {
       if (engine) {
         try {
           const limits = browserModel ? WASM_SEARCH_LIMITS[data.level] : undefined;
-          result = engine.chooseMove(game, limits ? { ...options, ...limits } : options);
+          result = engine.chooseMove(game, { ...options, ...limits, verifyDecisive: preset.searchToDeadline });
         } catch {
           wasmEngine = Promise.resolve(null);
         }
       }
     }
     const backend = result ? "rust-wasm" : "javascript";
-    result ??= chooseMove(game, options);
-    const { move, score, depth, nodes } = result;
-    self.postMessage({ id: data.id, token: move?.token, score, depth, nodes, backend });
+    if (!result) {
+      const clock = () => performance.now();
+      const start = clock();
+      const verificationReserve = preset.searchToDeadline ? options.movetime * 0.3 : 0;
+      result = chooseMove(game, { ...options, clock, verificationReserve });
+      if (preset.searchToDeadline && Math.abs(result.score) === WIN) {
+        result = verifyWithJavaScript(game, result, options.movetime - (clock() - start), clock);
+      }
+    }
+    const { move, score, depth, nodes, verification } = result;
+    self.postMessage({ id: data.id, token: move?.token, score, depth, nodes: nodes + (verification?.nodes ?? 0),
+      bounds: verification?.moveBounds, backend });
   } catch (error) {
     self.postMessage({ id: data.id, error: error.message });
   }

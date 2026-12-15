@@ -40,11 +40,18 @@ if (schedulerHistory.length) {
 }
 
 const sqlite = spawn("sqlite3", ["-batch", "-bail", "-readonly", "-noheader", "-cmd", "PRAGMA cache_size=-131072",
-  join(directory, "book.sqlite"), `SELECT json_object('key',p.key,'prefix',p.prefix,'depth',p.depth,'turn',p.turn,
-      'canonical',e.canonical,'child',e.child,'score',e.score,'rank',coalesce(c.backed,e.score))
+  join(directory, "book.sqlite"), `WITH candidates AS (
+    SELECT p.key,p.prefix,p.depth,p.turn,e.canonical,e.child,e.score,coalesce(c.backed,e.score) AS rank,
+      max(c.lower, CASE WHEN e.child=json_extract(p.proof,'$.witnessChild')
+                       THEN json_extract(p.proof,'$.moveBounds[0]') ELSE -1 END) AS lower,
+      min(c.upper, CASE WHEN e.child=json_extract(p.proof,'$.witnessChild')
+                       THEN json_extract(p.proof,'$.moveBounds[1]') ELSE 1 END) AS upper
     FROM edges e JOIN positions p ON p.key=e.parent JOIN positions c ON c.key=e.child
-    WHERE p.analyzed AND p.outcome IS NULL AND p.depth>0 AND coalesce(c.backed,e.score) IS NOT NULL
-    ORDER BY p.key,e.child`], { stdio: ["ignore", "pipe", "inherit"] });
+    WHERE p.analyzed AND p.outcome IS NULL AND p.depth>0 AND e.move!='pass'
+  ) SELECT json_object('key',key,'prefix',prefix,'depth',depth,'turn',turn,
+      'canonical',canonical,'child',child,'score',score,'rank',rank,'lower',lower,'upper',upper)
+    FROM candidates WHERE rank IS NOT NULL OR lower>-1 OR upper<1
+    ORDER BY key,child`], { stdio: ["ignore", "pipe", "inherit"] });
 const closed = once(sqlite, "close");
 const metadata = { id: STUDY_BOOK_ID, rules: RULES_ID, model: BROWSER_MODEL_ID };
 const shards = Array.from({ length: STUDY_PIECES + 1 }, () => ({}));
@@ -64,6 +71,7 @@ let entry;
 let positions = 0;
 let candidates = 0;
 let backedOnly = 0;
+let bounded = 0;
 try {
   for await (const line of createInterface({ input: sqlite.stdout, crlfDelay: Infinity })) {
     const row = JSON.parse(line);
@@ -83,9 +91,14 @@ try {
     const local = transformMove(move, symmetry);
     assert.equal(bookPosition(playMove(game, local)).key, packedKey(row.child));
     const searchScore = row.score === null ? null : score(row.score, row.turn);
-    entry.push([move.id, searchScore, score(row.rank, row.turn)]);
+    const estimate = row.rank === null ? null : score(row.rank, row.turn);
+    const bounds = row.turn === 1 ? [row.lower, row.upper] : [-row.upper, -row.lower];
+    assert.ok([-1, 0, 1].includes(bounds[0]) && [-1, 0, 1].includes(bounds[1]) && bounds[0] <= bounds[1]);
+    const tightened = bounds[0] !== -1 || bounds[1] !== 1;
+    entry.push([move.id, searchScore, estimate, ...(tightened ? [bounds] : [])]);
+    if (tightened) bounded++;
     candidates++;
-    if (searchScore === null) backedOnly++;
+    if (searchScore === null && estimate !== null) backedOnly++;
   }
   const [code] = await closed;
   assert.equal(code, 0, "could not read study database");
@@ -99,7 +112,7 @@ await mkdir(output, { recursive: true });
 const write = (name, data) => writeFile(new URL(name, output), JSON.stringify(data) + "\n");
 await Promise.all(shards.map((entries, placed) => write(`${placed}.json`, { ...metadata, placed, positions: entries })));
 const manifest = { ...metadata, engineSha256: engine, studySeconds: report.wall_seconds,
-  games: report.verification.replayed_games, positions, candidates, backedOnly,
+  games: report.verification.replayed_games, positions, candidates, backedOnly, bounded,
   ...(engineHistory && { engineHistory }),
   ...(schedulerHistory.length && { schedulerHistory }),
   ...(report.state === "checkpoint" && { snapshotAt: new Date(report.updated * 1000).toISOString(),

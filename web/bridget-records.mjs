@@ -3,6 +3,7 @@ import {
   parseMove, playMove,
 } from "./bridget-rules.mjs";
 import { ENGINE_VERSION, WIN, chooseMove, seededRandom } from "./bridget-ai.mjs";
+import { blackBounds, isOutcomeBounds } from "./bridget-verification.mjs";
 
 export const RECORD_FORMAT = "bridget-game";
 export const RECORD_VERSION = 1;
@@ -21,17 +22,21 @@ export function recordResult(game) {
 }
 
 function validEvaluation(entry) {
-  return Number.isFinite(entry?.score) && Math.abs(entry.score) <= WIN
+  const bounds = isOutcomeBounds(entry?.bounds) ? entry.bounds : null;
+  return ((Number.isFinite(entry?.score) && Math.abs(entry.score) <= WIN)
+    || (entry?.score === null && bounds && (bounds[0] !== -1 || bounds[1] !== 1)))
     && (entry.source === "search" || entry.source === "opening-book")
     && Number.isInteger(entry.depth) && entry.depth > 0 && entry.depth <= MAX_PLIES;
 }
 
 export function recordEvaluation(analysis, turn) {
-  if (!Number.isFinite(analysis?.score)) return null;
+  if (!analysis) return null;
+  const bounds = blackBounds(analysis.bounds, turn);
   const entry = {
-    score: turn === BLACK ? analysis.score : -analysis.score,
+    score: Number.isFinite(analysis.score) ? (turn === BLACK ? analysis.score : -analysis.score) : null,
     source: analysis.backend === "opening-book" ? "opening-book" : "search",
     depth: analysis.depth,
+    ...(bounds && (bounds[0] !== -1 || bounds[1] !== 1) && { bounds }),
   };
   return validEvaluation(entry) ? entry : null;
 }

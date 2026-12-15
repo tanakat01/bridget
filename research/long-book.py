@@ -184,7 +184,7 @@ class Study:
             if lower > upper:
                 raise RuntimeError(f"contradictory proof bounds at {key}")
             values = [child[0] for child in children if child[0] is not None]
-            value = lower * WIN if lower == upper else select(values, default=row["score"])
+            value = select(values, default=row["score"])
             if value != row["backed"] or lower != row["lower"] or upper != row["upper"]:
                 self.db.execute("UPDATE positions SET backed=?, lower=?, upper=? WHERE key=?", (value, lower, upper, key))
                 pending.update(parent[0] for parent in self.db.execute("SELECT parent FROM edges WHERE child=?", (key,)))
@@ -193,10 +193,24 @@ class Study:
         return self.db.execute("SELECT * FROM positions WHERE ply=0").fetchone()
 
     def best_edge(self, key, turn):
-        return self.db.execute("""SELECT e.move,e.child,e.canonical,c.prefix,c.turn,c.analyzed,c.lower,c.upper,
-            coalesce(c.backed,e.score) AS value
-            FROM edges e JOIN positions c ON c.key=e.child WHERE e.parent=?
-            ORDER BY value IS NULL, ? * value DESC, e.child LIMIT 1""", (key, turn)).fetchone()
+        return self.db.execute("""WITH candidates AS (
+            SELECT e.move,e.child,e.canonical,c.prefix,c.turn,c.analyzed,c.lower,c.upper,
+                   coalesce(c.backed,e.score) AS value, p.proof, p.turn AS mover
+            FROM edges e JOIN positions c ON c.key=e.child JOIN positions p ON p.key=e.parent WHERE e.parent=?
+        ), bounds AS (
+            SELECT *,
+                max(CASE WHEN mover=1 THEN lower ELSE -upper END,
+                    CASE WHEN child=json_extract(proof,'$.witnessChild') THEN
+                        CASE WHEN mover=1 THEN json_extract(proof,'$.moveBounds[0]')
+                             ELSE -json_extract(proof,'$.moveBounds[1]') END ELSE -1 END) AS safe,
+                min(CASE WHEN mover=1 THEN upper ELSE -lower END,
+                    CASE WHEN child=json_extract(proof,'$.witnessChild') THEN
+                        CASE WHEN mover=1 THEN json_extract(proof,'$.moveBounds[1]')
+                             ELSE -json_extract(proof,'$.moveBounds[0]') END ELSE 1 END) AS upside
+            FROM candidates
+        )
+        SELECT * FROM bounds ORDER BY CASE WHEN safe=1 THEN 0 WHEN upside=-1 THEN 3 WHEN safe=0 THEN 1 ELSE 2 END,
+                                    value IS NULL, ? * value DESC, child LIMIT 1""", (key, turn)).fetchone()
 
     def pv_job(self):
         if self.db.execute("SELECT 1 FROM jobs WHERE status='active' AND kind='pv'").fetchone():
@@ -207,7 +221,7 @@ class Study:
         key = position["key"]
         while position["analyzed"] and position["lower"] < position["upper"]:
             position = self.best_edge(key, position["turn"])
-            if position is None or position["value"] is None:
+            if position is None or (position["value"] is None and position["safe"] < 0):
                 return None
             key = position["child"]
         if position["analyzed"] or position["lower"] == position["upper"]:

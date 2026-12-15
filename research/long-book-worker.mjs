@@ -6,6 +6,7 @@ import { BROWSER_MODEL_ID, modelOptions } from "../web/bridget-model.mjs";
 import { makeRecord, replay } from "../web/bridget-records.mjs";
 import { BLACK, canonicalPosition, inverseSymmetry, legalMoves, newGame, parseMove, playMove, transformMove, winningPlacement } from "../web/bridget-rules.mjs";
 import { proveWinInTwo, solve, verifyWinInTwo } from "../web/bridget-solver.mjs";
+import { blackBounds } from "../web/bridget-verification.mjs";
 import { createWasmEngine } from "../web/bridget-wasm.mjs";
 
 const engine = await createWasmEngine(await readFile(new URL(process.argv[2], import.meta.url)));
@@ -67,8 +68,8 @@ function analyze(game, { millis, width, multipv, hints = [] }) {
     ? new Set(moves.map((move) => key(playMove(game, move)))).size : moves.length;
   const preferredMoves = resolveHints(game, moves, symmetry, hints);
   const result = engine.chooseMove(game, { ...evaluation, movetime: millis, width, multiPV: multipv,
-    searchToDeadline: true, preferredMoves });
-  const elapsed = Math.round(performance.now() - start);
+    searchToDeadline: true, verifyDecisive: true, preferredMoves });
+  const timeLeft = () => Math.max(0, millis - (performance.now() - start));
   const lines = result.lines.length ? result.lines : [{ move: result.move, score: result.depth ? result.score : null }];
   const blackScore = (score) => Number.isFinite(score) ? score * state.turn : null;
   const edges = lines.map(({ move, score, pv }) => edge(game, move, symmetry, blackScore(score), pv));
@@ -76,26 +77,56 @@ function analyze(game, { millis, width, multipv, hints = [] }) {
   let lower = -1;
   let upper = 1;
   let proof = null;
+  let witness;
+  let moveBounds;
+  const estimate = result.estimate ?? result.score;
+  const verification = result.verification;
+  if (verification) {
+    [lower, upper] = blackBounds(verification.bounds, game.turn);
+    moveBounds = blackBounds(verification.moveBounds, game.turn);
+    if (lower !== -1 || upper !== 1 || moveBounds[0] !== -1 || moveBounds[1] !== 1) {
+      proof = { method: "exhaustive-wasm", nodes: verification.nodes, preferred: verification.preferred,
+        claim: verification.claim, witness: verification.move.token };
+      witness = verification.move;
+    }
+  }
   const winning = winningPlacement(game, moves);
-  if (winning) {
+  if (!proof && winning) {
     lower = upper = state.turn;
     proof = { method: "win-in-one", move: winning.token };
-  } else if (result.score === WIN && game.ply >= 8) {
-    const tactical = proveWinInTwo(game, { nodes: 50_000, movetime: 400 });
+    witness = winning;
+    moveBounds = [lower, upper];
+  } else if (!proof && estimate === WIN && game.ply >= 8 && timeLeft() > 0) {
+    const tactical = proveWinInTwo(game, { nodes: 50_000, movetime: Math.min(400, timeLeft()) });
     if (tactical.certificate && verifyWinInTwo(game, tactical.certificate)) {
       lower = upper = state.turn;
       proof = { method: "win-in-two", certificate: tactical.certificate };
+      witness = parseMove(tactical.certificate.move);
+      moveBounds = [lower, upper];
     }
   }
-  if (!proof && game.ply >= 16 && moves.length <= 35) {
-    const exact = solve(game, { nodes: 12_000, movetime: 150 });
+  if (!proof && Math.abs(estimate) === WIN && game.ply >= 16 && moves.length <= 35 && timeLeft() > 0) {
+    const exact = solve(game, { nodes: 12_000, movetime: Math.min(150, timeLeft()) });
     [lower, upper] = state.turn === 1 ? [exact.lower, exact.upper] : [-exact.upper, -exact.lower];
-    if (lower !== -1 || upper !== 1) proof = { method: "exhaustive-minimax", nodes: exact.nodes, lower, upper };
+    if (lower !== -1 || upper !== 1) {
+      proof = { method: "exhaustive-minimax", nodes: exact.nodes, lower, upper };
+      if (exact.value !== null && exact.value >= 0) {
+        witness = parseMove(exact.move);
+        moveBounds = [lower, upper];
+      }
+    }
+  }
+  if (witness) {
+    const step = edge(game, witness, symmetry);
+    if (!edges.some(candidate => candidate.child.key === step.child.key)) edges.push(step);
+    proof.witnessChild = step.child.key;
+    proof.moveBounds = moveBounds;
   }
   return {
-    ...state, distinct, elapsed, lower, upper, proof, edges, best: edges[0],
+    ...state, distinct, elapsed: Math.round(performance.now() - start), lower, upper, proof, edges, best: edges[0],
     priorHints: preferredMoves.length, priorSelected: lines.filter(({ move }) => preferredMoves.includes(move)).length,
-    score: result.depth ? blackScore(result.score) : null, depth: result.depth, nodes: result.nodes,
+    score: result.depth ? blackScore(estimate) : null, depth: result.depth,
+    nodes: result.nodes + (verification?.nodes ?? 0),
   };
 }
 

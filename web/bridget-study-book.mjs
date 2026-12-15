@@ -2,6 +2,7 @@ import { WIN } from "./bridget-ai.mjs";
 import { bookPosition, selectBookMove } from "./bridget-book.mjs";
 import { BROWSER_MODEL_ID } from "./bridget-model.mjs";
 import { MAX_PLIES, PASS, RULES_ID, STOCK, canPlace, inverseSymmetry, moveFromId, playMove, transformMove } from "./bridget-rules.mjs";
+import { isOutcomeBounds } from "./bridget-verification.mjs";
 
 export const STUDY_BOOK_ID = "long-book-20261214";
 export const STUDY_PIECES = 2 * STOCK.reduce((total, count) => total + count, 0);
@@ -30,15 +31,27 @@ function readStudyPosition(positions, game) {
   const scoreIsValid = (score) => Number.isFinite(score) && Math.abs(score) <= WIN;
   return candidates.flatMap((candidate) => {
     if (!Array.isArray(candidate)) return [];
-    const [id, score, rank] = candidate;
+    const [id, score, rank, bounds] = candidate;
     const move = transformMove(moveFromId(id), inverseSymmetry(symmetry));
-    return move && move !== PASS && (score === null || scoreIsValid(score)) && scoreIsValid(rank)
-      ? [{ move, score, rank, depth }] : [];
+    const verified = isOutcomeBounds(bounds) && (bounds[0] !== -1 || bounds[1] !== 1);
+    return move && move !== PASS && (score === null || scoreIsValid(score))
+      && (scoreIsValid(rank) || (rank === null && verified))
+      ? [{ move, score, rank, depth, ...(verified && { bounds }) }] : [];
   });
 }
 
+function priority({ bounds }) {
+  if (bounds?.[0] === 1) return 3;
+  if (bounds?.[0] === 0) return 2;
+  if (bounds?.[1] === -1) return 0;
+  return 1;
+}
+
 export function studyBookChoice(positions, game, seed) {
-  return selectBookMove(readStudyPosition(positions, game), game, seed);
+  const entries = readStudyPosition(positions, game);
+  const preferred = Math.max(...entries.map(priority));
+  return selectBookMove(entries.filter(entry => priority(entry) === preferred)
+    .map(entry => ({ ...entry, rank: entry.rank ?? entry.score ?? 0 })), game, seed);
 }
 
 export function studyContinuations(positions, game) {
@@ -48,7 +61,7 @@ export function studyContinuations(positions, game) {
     const position = playMove(game, PASS);
     return readStudyPosition(positions, position).length ? [{ move: PASS, position }] : [];
   }
-  return readStudyPosition(positions, game).sort((a, b) => b.rank - a.rank).flatMap((entry) => {
+  return readStudyPosition(positions, game).sort((a, b) => priority(b) - priority(a) || b.rank - a.rank).flatMap((entry) => {
     try {
       return [{ ...entry, position: playMove(game, entry.move) }];
     } catch {

@@ -834,9 +834,11 @@ pub(crate) fn choose(
     game: &State,
     catalog: &Catalog,
     mut options: Options,
+    verify_reserve: f64,
     now: impl Fn() -> f64,
 ) -> Result {
     let deadline = now() + options.millis;
+    let verification_start = deadline - verify_reserve.min(options.millis);
     let timed = matches!(options.limits, Limits::Timed);
     let line_count = options.multipv.min(MAX_LINES);
     let multipv = line_count > 0;
@@ -1039,6 +1041,13 @@ pub(crate) fn choose(
         score = Some(best);
         completed_depth = horizon;
         completed_lines = lines;
+        if timed && verify_reserve > 0.0 {
+            search.deadline = if decisive(best) {
+                verification_start
+            } else {
+                deadline
+            };
+        }
         // A bounded search can accept a win. A loss merits a deeper search and
         // consideration of the remaining legal root replies.
         if !multipv && !timed && best > 0.0 && decisive(best) {

@@ -1,5 +1,7 @@
 import { BLACK, PASS, newGame } from "./bridget-rules.mjs";
 import { loadStudyShard, studyContinuations, studyShard } from "./bridget-study-book.mjs";
+import { outcomeLabel } from "./bridget-language.mjs";
+import { blackBounds } from "./bridget-verification.mjs";
 
 export function createStudyView(panel, t, onNavigate) {
   const notice = panel.querySelector("#study-status");
@@ -53,14 +55,21 @@ export function createStudyView(panel, t, onNavigate) {
     body.replaceChildren();
     table.parentElement.scrollTop = 0;
     const perspective = game.turn === BLACK ? 1 : -1;
-    for (const { move, score, rank, position } of candidates) {
+    for (const { move, score, rank, bounds, position } of candidates) {
       const row = body.insertRow();
       const button = document.createElement("button");
       button.type = "button";
       button.textContent = notation(move);
       row.insertCell().append(button);
       row.insertCell().textContent = score == null ? "—" : number.format(perspective * score);
-      row.insertCell().textContent = rank === undefined ? "—" : number.format(perspective * rank);
+      row.insertCell().textContent = rank == null ? "—" : number.format(perspective * rank);
+      const result = outcomeLabel(t, blackBounds(bounds, game.turn));
+      if (result) {
+        const proof = document.createElement("small");
+        proof.className = "study-proof";
+        proof.textContent = result;
+        button.after(proof);
+      }
       button.addEventListener("click", (event) => {
         moves.push(move);
         positions.push(position);

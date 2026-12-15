@@ -5,7 +5,7 @@ import {
 import { proveWinInTwo } from "./bridget-solver.mjs";
 
 export const WIN = 20_000;
-export const ENGINE_VERSION = "0.2.1";
+export const ENGINE_VERSION = "0.2.2";
 export const FEATURE_NAMES = Object.freeze([
   "connection distance", "edge occupancy", "permanently secure cells", "coverage", "center", "L reserve",
 ]);
@@ -248,13 +248,14 @@ function defensesAgainstExistingThreats(game, moves) {
 export function chooseMove(game, options = {}) {
   const {
     nodes = 450, movetime = Infinity, width = 14, depth = 5, weights = DEFAULT_WEIGHTS,
-    phaseWeights, routeBias = 0, searchToDeadline = false, preferredMove, tempoWeights,
+    phaseWeights, routeBias = 0, searchToDeadline = false, preferredMove, tempoWeights, verificationReserve = 0,
   } = options;
   if (searchToDeadline && (!Number.isFinite(movetime) || movetime < 0)) throw new Error("invalid search deadline");
   if (game.outcome) return { move: null, nodes: 0, depth: 0, score: terminalScore(game) };
   const clock = options.clock ?? (() => globalThis.performance?.now() ?? Date.now());
   const started = clock();
-  const deadline = started + movetime;
+  const fullDeadline = started + movetime;
+  let deadline = fullDeadline;
   const moves = legalMoves(game);
   if (moves.length === 1) return { move: moves[0], nodes: 0, depth: 0, score: null };
   const direct = winningPlacement(game, moves);
@@ -362,6 +363,9 @@ export function chooseMove(game, options = {}) {
     principal = candidate;
     score = best;
     completedDepth = horizon;
+    if (searchToDeadline && verificationReserve > 0) {
+      deadline = decisive(best) ? fullDeadline - verificationReserve : fullDeadline;
+    }
     if (!searchToDeadline && best > 0 && decisive(best)) break;
     if (best < 0 && decisive(best) && root.length < defenses.length && horizon < maxDepth && !exhausted()) {
       const searched = new Set(root.map(({ move }) => move));

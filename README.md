@@ -27,9 +27,9 @@ AIはブラウザのWeb Worker内で動きます。同梱のRust/WebAssemblyエ�
 
 The browser runs the bundled Rust/WebAssembly engine in a Web Worker and falls back to the JavaScript engine if Wasm cannot load. The browser and CLI share the rules and record validation.
 
-盤の下のグラフに、黒AIと白AIが着手を決めた探索の評価値を別々の折れ線で表示します。両方とも黒視点で、プラスは黒有利、マイナスは白有利です。白抜きの点は定跡作成時の探索値、上下端のひし形は勝ちを示す探索値です。人間が着手した手や、探索値が得られなかった手には点がありません。保存したJSON棋譜にも評価値が含まれ、再生中はグラフから着手を選べます。
+盤の下のグラフに、黒AIと白AIが着手を決めた探索の評価値を別々の折れ線で表示します。両方とも黒視点で、プラスは黒有利、マイナスは白有利です。白抜きは定跡、ひし形は証明済みの結果です。着手を選ぶと、探索の推定値と検証で分かった勝敗を確認できます。保存したJSON棋譜にも評価値と確認済みの勝敗範囲が含まれます。
 
-The chart below the board plots a separate line for each AI's search scores. Both lines are shown from Black's perspective. Positive values favor Black and negative values favor White. Hollow points show the searches used to build the opening book. Diamonds at the top or bottom indicate the engine's win score. Human moves and moves without a search score have no point. Saved JSON records include the scores, and selecting a move on the chart seeks to that move during replay.
+The chart below the board plots a separate line for each AI from Black's perspective. Hollow points are book moves and diamonds are proven results. Select a move to see the search estimate and any verified outcome. Saved JSON records include scores and verified outcome bounds.
 
 探索で負けと評価した手どうしでは、相手が最短で勝つ応手を選ぶと仮定し、その場合でも終局までの手数が長い手を優先します。定跡で負けと評価された手を選んだ場合も、着手前に探索します。
 
@@ -38,6 +38,10 @@ Among moves scored as losses, the engine prefers the move that delays defeat the
 新規対局で「特に長い」を選ぶと、人間対AIでもAI対AIでも、長時間の自己対局研究で調べた局面では定跡から着手します。定跡にない局面では最大約55秒を使い、最後まで読み切った深さの結果を使います。合法手が1つだけの場合や、全応手確認で短い勝ち筋が証明できた場合は早く着手します。思考中は対局画面に経過秒数が表示されます。
 
 In new games, Very Deep plays from the long-search book when it covers the position, in both human vs AI and AI vs AI games. For other positions it searches for up to about 55 seconds and uses the last fully completed depth. The AI can play sooner when it has only one legal move or verifies a short forced win against every reply. The game displays elapsed time during the search.
+
+「特に長い」と定跡生成では、選択探索が勝敗を推定したときに、持ち時間の約3割を目安に全合法手を対象とする検証に移ります。反証が見つかれば勝ち推定を確定扱いしません。負けを避ける手が証明できれば、その手を選べます。探索が早く終わった場合は残り時間を検証に使います。
+
+Very Deep and book generation reserve about 30% of the time when selective search reports a win or loss. Verification includes every legal reply and looks for counterexamples or a move that can avoid loss. Early finishes leave more time for verification.
 
 ## GitHub Pagesで公開 / Deploy to GitHub Pages
 
@@ -285,7 +289,7 @@ python3 research/long-book.py research/runs/new-book --workers 28 --millis 55000
 node research/long-book-report.mjs research/runs/new-book
 ```
 
-`book.sqlite` の `positions` に探索値 `score`、伝播後の値 `backed`、読みの深さ、候補数と勝敗の証明範囲 `lower`・`upper` を保存します。`edges` は候補手と対局回数、`jobs` は棋譜と進行中の手順を保持します。`status.json` を約1分ごとに更新し、停止時に完了棋譜を `games.jsonl` へ出力します。同じ実行ディレクトリ、コード、探索条件で期限内に再開できます。
+`book.sqlite` の `positions` に、選択探索の推定値 `score`、推定値を伝播した `backed`、証明済みの勝敗範囲 `lower`・`upper`、検証の記録 `proof` を保存します。たとえば推定値が+20,000のままでも、引き分けを証明すると勝敗範囲は `[0,0]` になります。`edges` は候補手と対局回数、`jobs` は棋譜と進行中の手順を保持します。`status.json` を約1分ごとに更新し、停止時に完了棋譜を `games.jsonl` へ出力します。同じ実行ディレクトリ、コード、探索条件で期限内に再開できます。
 
 `--previous-book` は旧DBを読み取り専用で開き、正規化キーで対応する局面から候補手を探します。新しい探索ではそれらを先に読み、評価、PV、勝敗の証明範囲は新DBに記録します。`edges.pv` の手順は親局面と同じ対称変換を適用した座標で保存します。
 
