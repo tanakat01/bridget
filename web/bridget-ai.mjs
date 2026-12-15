@@ -1,11 +1,11 @@
 import {
-  BLACK, WHITE, PASS, NEIGHBORS, applyLegalMove, bridges, canEverCover, edgeCounts, legalMoves, opponent,
+  BLACK, WHITE, PASS, MAX_PLIES, NEIGHBORS, applyLegalMove, bridges, canEverCover, edgeCounts, legalMoves, opponent,
   positionKey, winningPlacement,
 } from "./bridget-rules.mjs";
 import { proveWinInTwo } from "./bridget-solver.mjs";
 
 export const WIN = 20_000;
-export const ENGINE_VERSION = "0.2.0";
+export const ENGINE_VERSION = "0.2.1";
 export const FEATURE_NAMES = Object.freeze([
   "connection distance", "edge occupancy", "permanently secure cells", "coverage", "center", "L reserve",
 ]);
@@ -211,9 +211,12 @@ function rankMoves(game, moves, width, weights, evaluateState, routeBias, prefer
   return rough.slice(0, width);
 }
 
-function terminalScore(game) {
+const winScore = (ply) => WIN - ply;
+const decisive = (score) => Math.abs(score) >= winScore(MAX_PLIES);
+
+function terminalScore(game, ply = 0) {
   const { winner } = game.outcome;
-  return winner === 0 ? 0 : winner === game.turn ? WIN : -WIN;
+  return winner === 0 ? 0 : winner === game.turn ? winScore(ply) : -winScore(ply);
 }
 
 function defensesAgainstExistingThreats(game, moves) {
@@ -225,7 +228,7 @@ function defensesAgainstExistingThreats(game, moves) {
     if (reply !== PASS && !attacks.has(reply.mask) && bridges(visible | reply.mask)) attacks.add(reply.mask);
   }
   if (!attacks.size) return moves;
-  return moves.filter((move) => {
+  const defenses = moves.filter((move) => {
     if (move === PASS) return false;
     const remaining = visible & ~move.mask;
     for (const attack of attacks) {
@@ -235,6 +238,11 @@ function defensesAgainstExistingThreats(game, moves) {
     }
     return true;
   });
+  if (defenses.length > 0 && defenses.length < moves.length
+    && defenses.every((move) => applyLegalMove(game, move).outcome?.winner === enemy)) {
+    defenses.push(moves.find((move) => !defenses.includes(move)));
+  }
+  return defenses;
 }
 
 export function chooseMove(game, options = {}) {
@@ -255,7 +263,8 @@ export function chooseMove(game, options = {}) {
   const table = new Map();
   let visited = 0;
   const nodeLimit = searchToDeadline ? Infinity : nodes;
-  const maxDepth = searchToDeadline ? game.hands.reduce((plies, count) => plies + 2 * count, 0) : depth;
+  const maxPlies = game.hands.reduce((plies, count) => plies + 2 * count, 0);
+  const maxDepth = searchToDeadline ? maxPlies : Math.min(depth, maxPlies);
   const exhausted = () => visited >= nodeLimit || clock() >= deadline;
   const weightsAt = (state) => phaseWeights ? phaseWeightsAt(state, phaseWeights) : weights;
   const evaluateState = (state) => evaluate(state, weightsAt(state), tempoWeights);
@@ -281,12 +290,12 @@ export function chooseMove(game, options = {}) {
   let score = null;
   let completedDepth = 0;
 
-  function negamax(state, remaining, alpha, beta) {
+  function negamax(state, remaining, ply, alpha, beta) {
     if (exhausted()) return undefined;
     visited++;
-    if (state.outcome) return terminalScore(state);
+    if (state.outcome) return terminalScore(state, ply);
     const options = legalMoves(state);
-    if (winningPlacement(state, options)) return WIN;
+    if (winningPlacement(state, options)) return winScore(ply + 1);
     if (remaining === 0) return evaluateState(state);
 
     const key = positionKey(state);
@@ -296,7 +305,7 @@ export function chooseMove(game, options = {}) {
     let best = -Infinity;
     let bestMove = candidates[0].move;
     for (const { move, child } of candidates) {
-      const reply = negamax(child, remaining - 1, -beta, -alpha);
+      const reply = negamax(child, remaining - 1, ply + 1, -beta, -alpha);
       if (reply === undefined) return undefined;
       const value = -reply;
       if (value > best) {
@@ -308,17 +317,19 @@ export function chooseMove(game, options = {}) {
     }
     // A shortlisted defense can miss a reply elsewhere on the board. Search the
     // remaining moves before treating a one-turn loss as forced.
-    if (remaining === 1 && best === -WIN && beta > -WIN && candidates.length < options.length) {
+    const immediateLoss = -winScore(ply + 2);
+    if (remaining === 1 && best <= immediateLoss && best < beta && candidates.length < options.length) {
       const selected = new Set(candidates.map(({ move }) => move.id));
       for (const move of options) {
         if (selected.has(move.id)) continue;
-        const reply = negamax(applyLegalMove(state, move), 0, -beta, -alpha);
+        const reply = negamax(applyLegalMove(state, move), 0, ply + 1, -beta, -alpha);
         if (reply === undefined) return undefined;
         if (-reply > best) {
           best = -reply;
           bestMove = move;
-          break;
         }
+        alpha = Math.max(alpha, best);
+        if (best > immediateLoss || best >= beta) break;
       }
     }
     if (!searchToDeadline || table.size < TIMED_MOVE_CACHE_LIMIT || old !== undefined) table.set(key, bestMove.id);
@@ -331,7 +342,7 @@ export function chooseMove(game, options = {}) {
     let candidate = principal;
     let completed = true;
     for (const { move, child } of root) {
-      const reply = negamax(child, horizon - 1, -Infinity, -best);
+      const reply = negamax(child, horizon - 1, 1, -Infinity, -best);
       if (reply === undefined) {
         completed = false;
         break;
@@ -351,23 +362,29 @@ export function chooseMove(game, options = {}) {
     principal = candidate;
     score = best;
     completedDepth = horizon;
-    if (!searchToDeadline && Math.abs(best) === WIN) break;
+    if (!searchToDeadline && best > 0 && decisive(best)) break;
+    if (best < 0 && decisive(best) && root.length < defenses.length && horizon < maxDepth && !exhausted()) {
+      const searched = new Set(root.map(({ move }) => move));
+      root.push(...rank(game, defenses, defenses.length).filter(({ move }) => !searched.has(move)));
+    }
   }
 
   // If every shortlisted move permits mate in one, look for a defense outside the shortlist.
-  if (score === -WIN && completedDepth === 1) {
-    const shortlist = new Set(root.map(({ move }) => move.id));
+  if (score <= -winScore(2) && completedDepth === 1) {
     for (const move of defenses) {
       if (exhausted()) break;
-      if (shortlist.has(move.id)) continue;
       visited++;
       const child = applyLegalMove(game, move);
-      if (child.outcome || !winningPlacement(child, legalMoves(child))) {
-        return { move, nodes: visited, depth: 1, score: child.outcome ? -terminalScore(child) : null };
+      const value = child.outcome ? -terminalScore(child, 1)
+        : winningPlacement(child, legalMoves(child)) ? -winScore(2) : -evaluateState(child);
+      if (value > score) {
+        principal = move;
+        score = child.outcome ? value : null;
       }
+      if (value > -winScore(2)) break;
     }
   }
-  return { move: principal, nodes: visited, depth: completedDepth, score };
+  return { move: principal, nodes: visited, depth: completedDepth, score: decisive(score) ? Math.sign(score) * WIN : score };
 }
 
 export function seededRandom(seed) {

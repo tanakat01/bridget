@@ -20,7 +20,7 @@ python3 -m http.server 8000 --bind 127.0.0.1 --directory web
 
 - **人間対AI / Human vs AI** — 駒を選び、盤の緑の点を押します。左右のボタンで向きを選び、「この向きで置く」で着手します。盤の数字は各列の高さです。 Pick a piece, select a green marker, use the arrows to choose an orientation, and select **Place piece**. The numbers show column heights.
 - **AI対AI / AI vs AI** — 序盤は定跡から選びます。黒と白に異なる探索の長さを指定でき、対局を一時停止したり、途中の棋譜を保存したりできます。 The opening book varies the first moves. Set either AI's search level, pause the game, or save the game in progress.
-- **棋譜 / Replay** — 現在の対局、AI対局例、論文の局面、読み込んだJSONを1手ずつ再生できます。「立体」で積み重なりを確認できます。 Step through the current game, a sample game, the research example or an imported JSON record. Select **3D** to inspect the stacked pieces.
+- **棋譜 / Replay** — 現在の対局、AI対局例、論文の局面、読み込んだJSONを1手ずつ再生できます。表示中の局面で黒白それぞれに残っている駒が分かります。「立体」で積み重なりを確認できます。 Step through the current game, a sample game, the research example or an imported JSON record. See both players' remaining pieces at the selected move. Select **3D** to inspect the stacked pieces.
 - **定跡 / Book** — 長時間探索の定跡から候補手を選び、盤上で先の局面を確認できます。「1手戻る」や着手一覧から分岐を選び直せます。探索値は定跡作成時の値、伝播値は子局面の評価を反映した値で、どちらも黒視点です。 Choose a candidate from the long-search book to advance the board. Go back or select a move in the line to explore a different branch. Search scores come from the original analysis. Backed-up scores incorporate later positions. Both use Black's perspective.
 
 AIはブラウザのWeb Worker内で動きます。同梱のRust/WebAssemblyエンジンを使い、Wasmを読み込めない場合はJavaScript版に切り替わります。
@@ -30,6 +30,10 @@ The browser runs the bundled Rust/WebAssembly engine in a Web Worker and falls b
 盤の下のグラフに、黒AIと白AIが着手を決めた探索の評価値を別々の折れ線で表示します。両方とも黒視点で、プラスは黒有利、マイナスは白有利です。白抜きの点は定跡作成時の探索値、上下端のひし形は勝ちを示す探索値です。人間が着手した手や、探索値が得られなかった手には点がありません。保存したJSON棋譜にも評価値が含まれ、再生中はグラフから着手を選べます。
 
 The chart below the board plots a separate line for each AI's search scores. Both lines are shown from Black's perspective. Positive values favor Black and negative values favor White. Hollow points show the searches used to build the opening book. Diamonds at the top or bottom indicate the engine's win score. Human moves and moves without a search score have no point. Saved JSON records include the scores, and selecting a move on the chart seeks to that move during replay.
+
+探索で負けと評価した手どうしでは、相手が最短で勝つ応手を選ぶと仮定し、その場合でも終局までの手数が長い手を優先します。定跡で負けと評価された手を選んだ場合も、着手前に探索します。
+
+Among moves scored as losses, the engine prefers the move that delays defeat the longest against the opponent's fastest winning replies. If the book suggests a move scored as a loss, the engine searches the position before playing.
 
 新規対局で「特に長い」を選ぶと、人間対AIでもAI対AIでも、長時間の自己対局研究で調べた局面では定跡から着手します。定跡にない局面では最大約55秒を使い、最後まで読み切った深さの結果を使います。合法手が1つだけの場合や、全応手確認で短い勝ち筋が証明できた場合は早く着手します。思考中は対局画面に経過秒数が表示されます。
 

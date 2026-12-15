@@ -57,10 +57,10 @@ export function selectBookMove(entries, game, seed) {
   return legalChoice(eligible[index], game);
 }
 
-function legalChoice({ move, score, depth }, game) {
+function legalChoice({ move, score, rank, depth }, game) {
   try {
     playMove(game, move);
-    return { move, score, depth };
+    return { move, score, rank, depth };
   } catch {
     return null;
   }

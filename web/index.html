@@ -159,6 +159,17 @@
             <button type="button" id="replay-end" aria-label="最終局面" data-en-label="Final position" class="quiet">⏭</button>
           </div>
         </div>
+        <div class="placement-panel">
+          <h2 data-en="Pieces left">残り駒</h2>
+          <div class="piece-stock">
+            <h3><span class="dot black" aria-hidden="true"></span><span id="replay-black-stock-label">黒</span></h3>
+            <div id="replay-black-stock" class="piece-picker" role="group" aria-labelledby="replay-black-stock-label"></div>
+          </div>
+          <div class="piece-stock">
+            <h3><span class="dot white" aria-hidden="true"></span><span id="replay-white-stock-label">白</span></h3>
+            <div id="replay-white-stock" class="piece-picker" role="group" aria-labelledby="replay-white-stock-label"></div>
+          </div>
+        </div>
         <ol id="move-list" class="move-list" aria-label="着手一覧" data-en-label="Move list"></ol>
       </section>
 

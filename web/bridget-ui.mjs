@@ -14,9 +14,12 @@ import { paintProjection } from "./bridget-projection.mjs";
 const byId = (id) => document.getElementById(id);
 const board = byId("board");
 const cells = [];
-const stocks = [[BLACK, "black"], [WHITE, "white"]].map(([color, side]) => ({
-  color, label: byId(side + "-stock-label"), grid: byId(side + "-stock"), selectable: null, tiles: [],
+const stockGroups = (prefix = "") => [[BLACK, "black"], [WHITE, "white"]].map(([color, side]) => ({
+  color, label: byId(prefix + side + "-stock-label"), grid: byId(prefix + side + "-stock"),
+  selectable: null, tiles: [],
 }));
+const playStocks = stockGroups();
+const replayStocks = stockGroups("replay-");
 const SESSION = "bridget-session-1";
 let language = new URL(location.href).searchParams.get("lang") === "en" ? "en" : "ja";
 const t = (key, values) => translate(language, key, values);
@@ -135,17 +138,18 @@ function createStockTile(piece, selectable) {
   return { tile, count };
 }
 
-function renderStocks(canChoose) {
+function renderStocks(stocks, position, { interactive = false, canChoose = false } = {}) {
+  const humanColor = interactive && config.mode === "human" ? config.color : null;
   for (const stock of stocks) {
-    const selectable = config.mode === "human" && config.color === stock.color;
+    const selectable = humanColor === stock.color;
     const side = playerName(stock.color);
-    stock.label.textContent = config.mode === "ai" ? side : t(selectable ? "ownStock" : "opponentStock", { side });
+    stock.label.textContent = humanColor === null ? side : t(selectable ? "ownStock" : "opponentStock", { side });
     if (stock.selectable !== selectable) {
       stock.selectable = selectable;
       stock.tiles = PIECES.map((_, piece) => createStockTile(piece, selectable));
       stock.grid.replaceChildren(...stock.tiles.map(({ tile }) => tile));
     }
-    const reserve = remaining(game, stock.color);
+    const reserve = remaining(position, stock.color);
     for (const [piece, { tile, count }] of stock.tiles.entries()) {
       count.textContent = "×" + reserve[piece];
       if (selectable) {
@@ -295,7 +299,7 @@ function renderPlay() {
   byId("white-edge").textContent = count[1];
   const ours = humanTurn();
   const canChoose = ours && !livePass;
-  renderStocks(canChoose);
+  renderStocks(playStocks, game, { interactive: true, canChoose });
   const candidates = candidateMoves();
   let hint = "";
   if (game.outcome) hint = t("replayHint");
@@ -347,6 +351,7 @@ function renderReplay() {
   if (hasSource) source.href = record.source.url;
   else source.removeAttribute("href");
   const position = replayData.positions[replayIndex];
+  renderStocks(replayStocks, position);
   drawBoard(position, replayData.moves.slice(0, replayIndex));
 }
 

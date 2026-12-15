@@ -453,6 +453,36 @@ test("Wasm MultiPV returns legal continuations at one completed depth", async ()
   assert.equal(hinted.move, hint);
 });
 
+test("both engines prefer four plies to a faster forced loss", async () => {
+  const game = replay(runMatch({ seed: 8, randomRate: 1 })).positions[24];
+  // The sign is the outcome. Each turn moves the magnitude one step closer to zero.
+  function outcomeWithDistance(position) {
+    if (position.outcome) {
+      const { winner } = position.outcome;
+      return winner === 0 ? 0 : winner === position.turn ? WIN : -WIN;
+    }
+    return Math.max(...legalMoves(position).map((move) => moveValue(position, move)));
+  }
+  function moveValue(position, move) {
+    const opponentValue = outcomeWithDistance(playMove(position, move));
+    return -opponentValue + Math.sign(opponentValue);
+  }
+
+  const values = new Map(legalMoves(game).map((move) => [move, moveValue(game, move)]));
+  assert.deepEqual([...new Set(values.values())].sort((a, b) => a - b), [-WIN + 2, -WIN + 3, -WIN + 4]);
+  const bytes = await readFile(new URL("./web/engines/bridget-engine.wasm", import.meta.url));
+  const engine = await createWasmEngine(bytes, () => 0);
+  const options = { width: 22, nodes: 30000, depth: 12, clock: () => 0 };
+  for (const search of [chooseMove, engine.chooseMove]) {
+    const result = search(game, options);
+    assert.equal(result.score, -WIN);
+    assert.equal(values.get(result.move), -WIN + 4);
+  }
+  const { lines } = engine.chooseMove(game, { ...options, multiPV: 6 });
+  assert.deepEqual(lines.map(({ move }) => values.get(move)),
+    [-WIN + 4, -WIN + 4, -WIN + 4, -WIN + 3, -WIN + 3, -WIN + 3]);
+});
+
 test("the Rust search retains the only defense to a one-move bridge inside the tree", async () => {
   const prefix = [
     "O@c3.1,c3.2,d3.1,d3.2", "S@f3.1,f4.1,g4.1,g5.1", "S@f2.1,f2.2,f3.2,f3.3",

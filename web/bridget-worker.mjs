@@ -1,4 +1,4 @@
-import { SEARCH_LEVELS, chooseMove } from "./bridget-ai.mjs";
+import { SEARCH_LEVELS, WIN, chooseMove } from "./bridget-ai.mjs";
 import { BOOK_PLIES, loadOpeningBook, openingBookChoice } from "./bridget-book.mjs";
 import { BROWSER_MODEL_ID, LEGACY_BROWSER_MODEL_ID, REFERENCE_MODEL_ID, modelOptions } from "./bridget-model.mjs";
 import { makeRecord, replay } from "./bridget-records.mjs";
@@ -23,28 +23,29 @@ self.onmessage = async ({ data }) => {
     const model = data.model ?? BROWSER_MODEL_ID;
     const browserModel = model === BROWSER_MODEL_ID || model === LEGACY_BROWSER_MODEL_ID;
     const { game } = replay({ ...makeRecord(), moves: data.moves });
+    let preferredMove;
     if (model === BROWSER_MODEL_ID && preset.searchToDeadline && data.studyBook === STUDY_BOOK_ID && !game.outcome) {
       const placed = studyShard(game);
       if (!studyShards.has(placed)) studyShards.set(placed, loadStudyShard(placed).catch(() => null));
       const choice = studyBookChoice(await studyShards.get(placed), game, data.seed);
-      if (choice) {
+      if (choice && choice.score !== -WIN && choice.rank !== -WIN) {
         const { move, score, depth } = choice;
         self.postMessage({ id: data.id, token: move.token, score, depth, backend: "opening-book", book: STUDY_BOOK_ID });
         return;
       }
+      preferredMove = choice?.move;
     }
-    let preferredMove;
     if (browserModel && typeof data.openingBook === "string" && game.ply < BOOK_PLIES) {
       const id = data.openingBook;
       if (!books.has(id)) books.set(id, loadOpeningBook(id).catch(() => null));
       const book = await books.get(id);
       const choice = book?.model === model ? openingBookChoice(book, game, data.seed) : null;
-      if (choice && !preset.searchToDeadline) {
+      if (choice && choice.score !== -WIN && !preset.searchToDeadline) {
         const { move, score, depth } = choice;
         self.postMessage({ id: data.id, token: move.token, score, depth, backend: "opening-book" });
         return;
       }
-      preferredMove = choice?.move;
+      preferredMove ??= choice?.move;
     }
     let options = preset;
     if (browserModel) {
