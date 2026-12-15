@@ -28,14 +28,15 @@ export function createAnalysisView(panel, t, onNavigate) {
 
   let worker;
   let active;
-  let number;
+  let formatScore;
+  let formatNodes;
   const notation = (token) => token === "pass" ? t("pass")
     : token.toUpperCase().replace("@", " ").replaceAll(",", ", ");
   const scoreLabel = (score, bounds) => {
     const verified = outcomeLabel(t, blackBounds(bounds, tree.current.position.turn));
     const value = (tree.current.position.turn === BLACK ? 1 : -1) * score;
     const estimate = !Number.isFinite(score) ? "" : Math.abs(value) === WIN
-      ? t(value > 0 ? "evalBlackWin" : "evalWhiteWin") : number.format(value);
+      ? t(value > 0 ? "evalBlackWin" : "evalWhiteWin") : formatScore.format(value);
     if (verified && bounds[0] === bounds[1] && bounds[0] * WIN === score) return verified;
     return [verified, estimate].filter(Boolean).join(" · ") || "—";
   };
@@ -135,7 +136,7 @@ export function createAnalysisView(panel, t, onNavigate) {
     let message = node.position.outcome ? "bookFinished" : node.error ? "analysisError" : node.stopped ? "analysisStopped" : "analysisReady";
     if (active) message = data ? "analysisDepth" : "analysisThinking";
     else if (data && !node.stopped) message = data.depth ? "analysisDepth" : "analysisForced";
-    progress.textContent = t(message, { depth: data?.depth, nodes: number.format(data?.nodes ?? 0) });
+    progress.textContent = t(message, { depth: data?.depth, nodes: formatNodes.format(data?.nodes ?? 0) });
     const currentMove = cursor?.type === "root"
       ? t("analysisReading", { depth: cursor.depth, move: notation(cursor.token), index: cursor.index, total: cursor.total })
       : cursor ? t("analysisVerifying", { move: notation(cursor.token) }) : "";
@@ -227,7 +228,8 @@ export function createAnalysisView(panel, t, onNavigate) {
     },
     play,
     render(language) {
-      number = new Intl.NumberFormat(language, { maximumFractionDigits: 2, signDisplay: "exceptZero" });
+      formatScore = new Intl.NumberFormat(language, { maximumFractionDigits: 2, signDisplay: "exceptZero" });
+      formatNodes = new Intl.NumberFormat(language);
       back.disabled = reset.disabled = tree.current === tree.root;
       next.disabled = tree.current.children.size === 0;
       renderSearch();

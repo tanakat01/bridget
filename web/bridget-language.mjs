@@ -23,7 +23,7 @@ const messages = {
   analysisError: ["検討エンジンを起動できませんでした。", "Could not run the analysis engine."],
   analysisForced: ["合法手は1つです。", "There is only one legal move."],
   analysisReading: ["{depth}手読み中 · {index}/{total} · {move}", "Searching depth {depth} · {index}/{total} · {move}"],
-  analysisVerifying: ["全合法手を対象に検証中 · {move}", "Verifying against all legal replies · {move}"],
+  analysisVerifying: ["勝敗を検証中 · 探索の推奨手 {move}", "Verifying the outcome · Search recommendation {move}"],
   analysisPrevious: ["前回（{depth}手読み） {score}", "Previous at depth {depth} · {score}"],
   analysisScored: ["直近の結果 · {depth}手読み · {move} · {score}", "Latest result · Depth {depth} · {move} · {score}"],
   analysisUpper: ["上限", "At most"],
