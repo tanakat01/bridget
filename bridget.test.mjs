@@ -91,20 +91,28 @@ test("the long-search book retains search scores and maps deep entries to any bo
   const load = async (file) => JSON.parse(await readFile(new URL(`./web/books/${STUDY_BOOK_ID}/${file}.json`, import.meta.url)));
   const manifest = await load("manifest");
   const shards = await Promise.all(Array.from({ length: STUDY_PIECES + 1 }, (_, index) => load(index)));
-  assert.equal(shards.reduce((count, shard) => count + Object.keys(shard.positions).length, 0), manifest.positions);
+  const entries = shards.flatMap((shard) => Object.values(shard.positions));
+  assert.equal(entries.length, manifest.positions);
+  assert.equal(entries.reduce((count, entry) => count + entry.length - 1, 0), manifest.candidates);
+  assert.equal(entries.reduce((count, [, ...lines]) => count + lines.filter(([, score]) => score === null).length, 0),
+    manifest.backedOnly ?? 0);
   assert.ok(manifest.positions > 20_000);
 
   const initial = newGame();
   const choice = studyBookChoice(shards[0].positions, initial);
   assert.equal(choice.depth, 9);
-  assert.equal(choice.score, 34.97);
   const candidates = studyContinuations(shards[0].positions, initial);
-  assert.equal(candidates.length, 6);
+  const initialKey = bookPositionKey(initial);
+  assert.equal(candidates.length, shards[0].positions[initialKey].length - 1);
   assert.equal(candidates[0].move, choice.move);
-  assert.equal(candidates[0].score, 34.97);
-  assert.equal(candidates[0].rank, 50.191);
+  assert.equal(candidates[0].score, choice.score);
+  assert.equal(candidates.find(({ move }) => move.token === "O@c3.1,c3.2,d3.1,d3.2").score, 34.97);
   assert.ok(candidates.every(({ rank }, i) => i === 0 || rank <= candidates[i - 1].rank));
   assert.ok(candidates.every(({ position }) => position.ply === 1));
+
+  const backedOnly = { [initialKey]: [9, [candidates[0].move.id, null, 90]] };
+  assert.equal(studyContinuations(backedOnly, initial)[0].rank, 90);
+  assert.equal(studyBookChoice(backedOnly, initial).score, null);
 
   const prefix = ["O@c3.1,c3.2,d3.1,d3.2", "T@e3.1,e4.1,e4.2,e5.1", "L@e4.3,f4.1,f4.2,f4.3",
     "L@c3.3,c4.1,c4.2,c4.3", "T@b2.1,c2.1,c2.2,d2.1", "L@c1.1,c1.2,c1.3,c2.3"].map(parseMove);
@@ -120,11 +128,12 @@ test("the long-search book retains search scores and maps deep entries to any bo
   const continuations = (game) => studyContinuations(shard, game).map(({ position, rank }) => [bookPositionKey(position), rank]);
   assert.deepEqual(continuations(position), continuations(rotated));
 
-  const uncovered = legalMoves(initial).map((move) => playMove(initial, move)).find((child) =>
-    !Object.hasOwn(shards[1].positions, bookPositionKey(child)));
+  const uncovered = legalMoves(position).map((move) => playMove(position, move)).find((child) =>
+    !Object.hasOwn(shards[studyShard(child)].positions, bookPositionKey(child)) && !child.outcome);
   assert.ok(uncovered);
-  assert.equal(studyBookChoice(shards[1].positions, uncovered), null);
-  assert.deepEqual(studyContinuations(shards[1].positions, uncovered), []);
+  const unlisted = shards[studyShard(uncovered)].positions;
+  assert.equal(studyBookChoice(unlisted, uncovered), null);
+  assert.deepEqual(studyContinuations(unlisted, uncovered), []);
 });
 
 test("game annotations use Black's perspective and preserve unscored moves", async () => {

@@ -192,6 +192,37 @@ class Study:
     def root(self):
         return self.db.execute("SELECT * FROM positions WHERE ply=0").fetchone()
 
+    def best_edge(self, key, turn):
+        return self.db.execute("""SELECT e.move,e.child,e.canonical,c.prefix,c.turn,c.analyzed,c.lower,c.upper,
+            coalesce(c.backed,e.score) AS value
+            FROM edges e JOIN positions c ON c.key=e.child WHERE e.parent=?
+            ORDER BY value IS NULL, ? * value DESC, e.child LIMIT 1""", (key, turn)).fetchone()
+
+    def pv_job(self):
+        if self.db.execute("SELECT 1 FROM jobs WHERE status='active' AND kind='pv'").fetchone():
+            return None
+        position = self.root()
+        if position is None or not position["analyzed"]:
+            return None
+        key = position["key"]
+        while position["analyzed"] and position["lower"] < position["upper"]:
+            position = self.best_edge(key, position["turn"])
+            if position is None or position["value"] is None:
+                return None
+            key = position["child"]
+        if position["analyzed"] or position["lower"] == position["upper"]:
+            return None
+        lock = self.locks.get(key)
+        if lock is not None and lock.locked():
+            return None
+        job = self.db.execute("SELECT * FROM jobs WHERE kind='pv' AND branch_child=?", (key,)).fetchone()
+        if job:
+            return job if job["status"] == "pending" else None
+        # A probe analyzes one position. Keep it independent of the branch's self-play job.
+        cursor = self.db.execute("INSERT INTO jobs(kind,moves,branch_child) VALUES ('pv',?,?)",
+                                 (position["prefix"], key))
+        return self.db.execute("SELECT * FROM jobs WHERE id=?", (cursor.lastrowid,)).fetchone()
+
     async def seed(self):
         if self.root():
             return
@@ -223,8 +254,10 @@ class Study:
 
     def dequeue(self):
         with self.db:
-            job = self.db.execute("""SELECT * FROM jobs WHERE status='pending'
-                ORDER BY CASE WHEN id=1 THEN 0 WHEN kind='probe' THEN 1 ELSE 2 END, id LIMIT 1""").fetchone()
+            job = self.pv_job()
+            if not job:
+                job = self.db.execute("""SELECT * FROM jobs WHERE status='pending' AND kind!='pv'
+                    ORDER BY CASE WHEN id=1 THEN 0 WHEN kind='probe' THEN 1 ELSE 2 END, id LIMIT 1""").fetchone()
             if not job:
                 candidate = self.db.execute("""SELECT p.prefix, p.key, e.child,
                    max(0, p.turn * (p.backed - coalesce(c.backed,e.score))) AS gap
@@ -292,9 +325,7 @@ class Study:
             details = await self.analyze(engine, key, moves)
             if self.stop.is_set():
                 return
-            best = self.db.execute("""SELECT e.move,e.child,e.canonical,coalesce(c.backed,e.score) AS value
-                FROM edges e JOIN positions c ON c.key=e.child WHERE e.parent=?
-                ORDER BY value IS NULL, ? * value DESC, e.child LIMIT 1""", (key, position["turn"])).fetchone()
+            best = self.best_edge(key, position["turn"])
             if best is None:
                 raise RuntimeError("analyzed position has no candidate")
             if details and details["best"]["child"]["key"] == best["child"]:
@@ -333,9 +364,11 @@ class Study:
                     continue
                 self.active += 1
                 try:
-                    if job["kind"] == "probe":
+                    if job["kind"] in ("probe", "pv"):
                         moves = json.loads(job["moves"])
                         state = await engine.call({"moves": moves})
+                        if job["kind"] == "pv" and state["key"] != job["branch_child"]:
+                            raise RuntimeError("PV probe reached a different position")
                         await self.analyze(engine, state["key"], moves)
                         with self.db:
                             self.db.execute("UPDATE jobs SET status='complete' WHERE id=?", (job["id"],))

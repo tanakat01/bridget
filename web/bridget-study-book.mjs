@@ -32,7 +32,8 @@ function readStudyPosition(positions, game) {
     if (!Array.isArray(candidate)) return [];
     const [id, score, rank] = candidate;
     const move = transformMove(moveFromId(id), inverseSymmetry(symmetry));
-    return move && move !== PASS && scoreIsValid(score) && scoreIsValid(rank) ? [{ move, score, rank, depth }] : [];
+    return move && move !== PASS && (score === null || scoreIsValid(score)) && scoreIsValid(rank)
+      ? [{ move, score, rank, depth }] : [];
   });
 }
 

@@ -171,15 +171,17 @@
           </div>
           <p id="study-status" class="hint" role="status" tabindex="-1"></p>
           <button type="button" class="quiet" id="study-retry" data-en="Retry" hidden>再試行</button>
-          <table id="study-candidates" class="study-candidates" aria-labelledby="study-title" aria-describedby="study-score-key" hidden>
-            <caption id="study-score-key" data-en="Positive favors Black. Negative favors White.">プラスは黒有利、マイナスは白有利。</caption>
-            <thead><tr>
-              <th scope="col" data-en="Candidate">候補手</th>
-              <th scope="col" data-en="Search">探索値</th>
-              <th scope="col" data-en="Backed up">伝播値</th>
-            </tr></thead>
-            <tbody></tbody>
-          </table>
+          <div class="study-candidate-scroll">
+            <table id="study-candidates" class="study-candidates" aria-labelledby="study-title" aria-describedby="study-score-key" hidden>
+              <thead><tr>
+                <th scope="col" data-en="Candidate">候補手</th>
+                <th scope="col" data-en="Search">探索値</th>
+                <th scope="col" data-en="Backed up">伝播値</th>
+              </tr></thead>
+              <tbody></tbody>
+            </table>
+          </div>
+          <p id="study-score-key" class="study-score-key" data-en="Positive favors Black. Negative favors White. — indicates an unrecorded search score.">プラスは黒有利、マイナスは白有利。探索値が未記録の手は「—」。</p>
         </div>
         <ol id="study-line" class="move-list" aria-label="選んだ手順" data-en-label="Selected line" hidden></ol>
       </section>

@@ -4,6 +4,7 @@ import { loadStudyShard, studyContinuations, studyShard } from "./bridget-study-
 export function createStudyView(panel, t, onNavigate) {
   const notice = panel.querySelector("#study-status");
   const table = panel.querySelector("#study-candidates");
+  const scoreKey = panel.querySelector("#study-score-key");
   const body = table.tBodies[0];
   const line = panel.querySelector("#study-line");
   const start = panel.querySelector("#study-start");
@@ -48,8 +49,9 @@ export function createStudyView(panel, t, onNavigate) {
       : !first ? "bookEnd" : first.move === PASS ? "bookPass" : "bookDepth";
     notice.textContent = t(message, { depth: first?.depth, count: candidates.length });
     retry.hidden = !error;
-    table.hidden = !candidates.length;
+    table.hidden = scoreKey.hidden = !candidates.length;
     body.replaceChildren();
+    table.parentElement.scrollTop = 0;
     const perspective = game.turn === BLACK ? 1 : -1;
     for (const { move, score, rank, position } of candidates) {
       const row = body.insertRow();
@@ -57,7 +59,7 @@ export function createStudyView(panel, t, onNavigate) {
       button.type = "button";
       button.textContent = notation(move);
       row.insertCell().append(button);
-      row.insertCell().textContent = score === undefined ? "—" : number.format(perspective * score);
+      row.insertCell().textContent = score == null ? "—" : number.format(perspective * score);
       row.insertCell().textContent = rank === undefined ? "—" : number.format(perspective * rank);
       button.addEventListener("click", (event) => {
         moves.push(move);

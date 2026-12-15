@@ -283,9 +283,13 @@ span.piece-tile strong { font-size: 14px; }
 
 .study-panel-content { padding: 17px; }
 .study-controls { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
+.study-candidate-scroll { max-height: 385px; overflow: auto; scroll-padding-top: 24px; }
 .study-candidates { border-collapse: collapse; width: 100%; }
-.study-candidates caption { caption-side: bottom; text-align: left; margin-top: 8px; color: var(--muted); font-size: 12px; }
+.study-score-key { margin-top: 8px; color: var(--muted); font-size: 12px; }
 .study-candidates th {
+  position: sticky;
+  top: 0;
+  background: var(--panel);
   padding: 5px 3px;
   color: var(--muted);
   font-size: 12px;

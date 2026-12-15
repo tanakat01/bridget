@@ -31,9 +31,9 @@ The browser runs the bundled Rust/WebAssembly engine in a Web Worker and falls b
 
 The chart below the board plots a separate line for each AI's search scores. Both lines are shown from Black's perspective. Positive values favor Black and negative values favor White. Hollow points show the searches used to build the opening book. Diamonds at the top or bottom indicate the engine's win score. Human moves and moves without a search score have no point. Saved JSON records include the scores, and selecting a move on the chart seeks to that move during replay.
 
-新規対局で「特に長い」を選ぶと、人間対AIでもAI対AIでも、10時間の自己対局研究で調べた局面では定跡から着手します。定跡にない局面では最大約55秒を使い、最後まで読み切った深さの結果を使います。合法手が1つだけの場合や、全応手確認で短い勝ち筋が証明できた場合は早く着手します。思考中は対局画面に経過秒数が表示されます。
+新規対局で「特に長い」を選ぶと、人間対AIでもAI対AIでも、長時間の自己対局研究で調べた局面では定跡から着手します。定跡にない局面では最大約55秒を使い、最後まで読み切った深さの結果を使います。合法手が1つだけの場合や、全応手確認で短い勝ち筋が証明できた場合は早く着手します。思考中は対局画面に経過秒数が表示されます。
 
-In new games, Very Deep plays from the ten-hour study book when it covers the position, in both human vs AI and AI vs AI games. For other positions it searches for up to about 55 seconds and uses the last fully completed depth. The AI can play sooner when it has only one legal move or verifies a short forced win against every reply. The game displays elapsed time during the search.
+In new games, Very Deep plays from the long-search book when it covers the position, in both human vs AI and AI vs AI games. For other positions it searches for up to about 55 seconds and uses the last fully completed depth. The AI can play sooner when it has only one legal move or verifies a short forced win against every reply. The game displays elapsed time during the search.
 
 ## GitHub Pagesで公開 / Deploy to GitHub Pages
 
@@ -270,9 +270,9 @@ The script searches the 174 symmetry classes of first moves in parallel and resu
 
 ### 長時間の定跡生成 / Long-running opening book study
 
-Rust/Wasmで局面あたり最大55秒の自己対局を行い、完了した深さのMultiPVを評価付きで保存します。回転・反転で同じ局面を共有します。評価値は黒視点で、登録した子の評価を黒番で最大、白番で最小として親へ戻します。手数を問わず敗者の未対局候補を展開対象とし、最良手との評価差と初期配置からの手数で展開順を決めます。 [竹内・天海論文 §4.5](https://www.nue.org/nue/nue-essays/nue-essays/Bridget-programming.pdf#page=8) · [Lincke, Drop-out expansion](https://doi.org/10.1007/3-540-45579-5_5)
+Rust/Wasmで局面あたり最大55秒の自己対局を行い、完了した深さのMultiPVを評価付きで保存します。回転・反転で同じ局面を共有します。評価値は黒視点で、登録した子の評価を黒番で最大、白番で最小として親へ戻します。初期局面から伝播値が最良の手をたどり、最初の未解析局面を最大1ワーカーで優先して探索します。自己対局の分岐は手数を問わず敗者の未対局候補から選び、最良手との評価差と初期配置からの手数で展開順を決めます。 [竹内・天海論文 §4.5](https://www.nue.org/nue/nue-essays/nue-essays/Bridget-programming.pdf#page=8) · [Lincke, Drop-out expansion](https://doi.org/10.1007/3-540-45579-5_5)
 
-The Rust/Wasm engine spends up to 55 seconds per new position and keeps MultiPV results from the same completed depth. Rotations and reflections share a position entry. Scores are from Black's perspective, and minimax backs up the recorded child scores. Finished games trigger further self-play from the losing side's unplayed candidates at any ply, prioritizing small score gaps and positions close to the start. [BRIDGET paper §4.5 (Japanese)](https://www.nue.org/nue/nue-essays/nue-essays/Bridget-programming.pdf#page=8) · [Lincke's opening-book paper](https://doi.org/10.1007/3-540-45579-5_5)
+The Rust/Wasm engine spends up to 55 seconds per new position and keeps MultiPV results from the same completed depth. Rotations and reflections share a position entry. Scores are from Black's perspective, and minimax backs up the recorded child scores. One worker can prioritize the first unanalyzed position on the current principal variation from the initial position. Finished games trigger further self-play from the losing side's unplayed candidates at any ply, prioritizing small score gaps and positions close to the start. [BRIDGET paper §4.5 (Japanese)](https://www.nue.org/nue/nue-essays/nue-essays/Bridget-programming.pdf#page=8) · [Lincke's opening-book paper](https://doi.org/10.1007/3-540-45579-5_5)
 
 ```sh
 sh engine-rs/build-web.sh
@@ -289,12 +289,12 @@ The SQLite database stores raw scores and backed-up values in `positions`, candi
 
 The optional `--previous-book` opens the old SQLite database read-only and prioritizes legal candidates matched by canonical position. The new run recomputes scores, PVs and proof bounds. Each `edges.pv` line uses the same orientation as its canonical parent.
 
-Web版では `web/books/long-book-20261214/` を駒の配置数ごとに読み込みます。定跡手の選択には子局面から伝播した評価を使い、グラフには着手時に保存されたMultiPVの探索値と深さを表示します。配布時は、評価値付きの候補を持つ25,790局面を抽出します。
+Web版では `web/books/long-book-20261214/` を駒の配置数ごとに読み込みます。定跡手の選択には子局面から伝播した評価を使い、グラフには着手時に保存されたMultiPVの探索値と深さを表示します。伝播値だけがある候補は、定跡ビューアーの探索値欄を「—」と表示します。公開版の収録数と取得時刻はマニフェストで確認できます。 [定跡マニフェスト](web/books/long-book-20261214/manifest.json)
 
-The Web app loads the study book one piece-count shard at a time. It ranks moves by backed-up evaluations and plots the stored MultiPV search score and depth. The published book contains 25,790 positions with scored candidates.
+The Web app loads the study book one piece-count shard at a time. It ranks moves by backed-up evaluations and plots the stored MultiPV search score and depth. The explorer displays a dash in the Search column when a move has only a backed-up evaluation. The manifest records the published position count and checkpoint time. [Book manifest](web/books/long-book-20261214/manifest.json)
 
 ```sh
-node research/export-study-book.mjs research/runs/long-book-20261214-multipv-10h
+node research/export-study-book.mjs /path/to/verified-study
 ```
 
 ## ルールと棋譜 / Rules and game records
