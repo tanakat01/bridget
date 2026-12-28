@@ -8,6 +8,7 @@ import { createEvaluationChart } from "./bridget-evaluation-chart.mjs";
 import { translate } from "./bridget-language.mjs";
 import { BROWSER_MODEL_ID, REFERENCE_MODEL_ID } from "./bridget-model.mjs";
 import { makeRecord, recordEvaluation, recordResult, recordedEvaluations, replay } from "./bridget-records.mjs";
+import { hasProvenWin } from "./bridget-verification.mjs";
 import { STUDY_BOOK_ID } from "./bridget-study-book.mjs";
 import { createStudyView } from "./bridget-study-view.mjs";
 import { paintProjection } from "./bridget-projection.mjs";
@@ -515,6 +516,7 @@ function deferAi() {
         openingBook: config.mode === "ai" ? gameRecord.settings?.openingBook : undefined,
         studyBook: gameRecord.settings?.studyBook,
         seed: gameRecord.seed,
+        knownWin: hasProvenWin(gameRecord.evaluations, game.turn),
       });
     } catch (error) {
       aiFailed(error.message);

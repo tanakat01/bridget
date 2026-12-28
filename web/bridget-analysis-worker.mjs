@@ -1,5 +1,6 @@
 import { BROWSER_MODEL_ID, modelOptions } from "./bridget-model.mjs";
 import { makeRecord, replay } from "./bridget-records.mjs";
+import { isEndgame } from "./bridget-verification.mjs";
 import { loadWasmEngine } from "./bridget-wasm.mjs";
 
 async function loadModel() {
@@ -16,6 +17,7 @@ self.onmessage = async ({ data: { id, moves } }) => {
     const [engine, model] = await ready;
     const result = engine.chooseMove(game, {
       ...model, width: 22, movetime: 15_000, searchToDeadline: true, multiPV: 5, verifyDecisive: true,
+      verifyAllMoves: isEndgame(game),
       onProgress: (event) => self.postMessage({ id, ...event }),
     });
     const lines = result.lines.map(({ move, score, pv }) => ({

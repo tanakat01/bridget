@@ -1,6 +1,17 @@
 import { BLACK, parseMove } from "./bridget-rules.mjs";
 import { solve } from "./bridget-solver.mjs";
 
+export const VERIFICATION_FRACTION = 0.3;
+
+export function isEndgame(game) {
+  return !game.outcome && game.hands.reduce((total, count) => total + count, 0) <= 6;
+}
+
+export function hasProvenWin(evaluations, turn) {
+  const win = turn === BLACK ? 1 : -1;
+  return evaluations?.slice(-2).some(entry => entry?.bounds?.[0] === win && entry.bounds[1] === win) ?? false;
+}
+
 export function isOutcomeBounds(bounds) {
   return Array.isArray(bounds) && bounds.length === 2
     && bounds.every(value => Number.isInteger(value) && value >= -1 && value <= 1)

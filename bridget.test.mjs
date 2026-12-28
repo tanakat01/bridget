@@ -14,7 +14,8 @@ import { proveWinInTwo, solve, verifyWinInTwo } from "./web/bridget-solver.mjs";
 import { solveDfpn } from "./web/bridget-dfpn.mjs";
 import { createProtocol } from "./web/bridget-protocol.mjs";
 import { STUDY_BOOK_ID, STUDY_PIECES, studyBookChoice, studyContinuations, studyShard } from "./web/bridget-study-book.mjs";
-import { createWasmEngine } from "./web/bridget-wasm.mjs";
+import { WASM_SEARCH_LIMITS, createWasmEngine } from "./web/bridget-wasm.mjs";
+import { hasProvenWin, isEndgame } from "./web/bridget-verification.mjs";
 
 async function gameFile(filename) {
   return JSON.parse(await readFile(new URL("./web/games/" + filename + ".json", import.meta.url), "utf8"));
@@ -153,6 +154,11 @@ test("game annotations use Black's perspective and preserve unscored moves", asy
   assert.equal(recordEvaluation({ score: null, depth: 0, backend: "rust-wasm" }, WHITE), null);
   assert.equal(recordEvaluation({ score: 48, depth: 0, backend: "javascript" }, BLACK), null);
   assert.equal(recordEvaluation(undefined, BLACK), null);
+  assert.deepEqual(recordEvaluation({ depth: 0, bounds: [1, 1] }, WHITE),
+    { score: null, depth: 0, source: "search", bounds: [-1, -1] });
+  assert.equal(hasProvenWin([{ bounds: [1, 1] }, null], BLACK), true);
+  assert.equal(hasProvenWin([{ bounds: [1, 1] }, null], WHITE), false);
+  assert.equal(hasProvenWin([{ bounds: [1, 1] }, null, { bounds: [0, 1] }], BLACK), false);
   assert.ok(recordedEvaluations(record).every((entry) => entry === null));
 
   const entries = Array(record.moves.length).fill(null);
@@ -565,6 +571,38 @@ test("timed verification finds the omitted drawing defence and keeps the selecti
   const saved = recordEvaluation({ ...result, bounds: result.verification.moveBounds }, WHITE);
   assert.equal(saved.score, -WIN);
   assert.deepEqual(saved.bounds, [0, 0]);
+});
+
+test("endgame verification finds a win when the entire shortlist only draws or loses", async () => {
+  const moves = [
+    "O@d2.1,d2.2,e2.1,e2.2", "T@c1.1,c2.1,c2.2,c3.1", "S@c1.2,d1.1,d1.2,e1.1",
+    "L@a1.1,b1.1,b2.1,b3.1", "T@d5.1,d6.1,d6.2,d7.1", "L@d6.3,e6.1,e6.2,e6.3",
+    "T@a2.1,a2.2,a2.3,b2.2", "T@b5.1,a6.1,b6.1,c6.1", "S@c5.1,c5.2,c6.2,c6.3",
+    "T@c7.1,c7.2,c7.3,d7.2", "T@b6.2,b7.1,b7.2,b7.3", "S@d4.1,d4.2,d5.2,d5.3",
+    "L@c4.1,c4.2,c4.3,d4.3", "T@d3.1,e3.1,f3.1,e4.1", "L@e3.2,e4.2,e5.1,e5.2",
+    "L@e4.3,f4.1,f4.2,f4.3", "S@f3.2,g3.1,g3.2,h3.1", "S@f6.1,g6.1,e7.1,f7.1",
+    "T@g6.2,g7.1,g7.2,g7.3", "S@g4.1,h4.1,f5.1,g5.1", "S@h4.2,h4.3,h5.1,h5.2",
+    "S@h2.1,h2.2,h3.2,h3.3", "O@f1.1,g1.1,f2.1,g2.1", "L@f1.2,g1.2,h1.1,h1.2",
+  ];
+  const { game } = replay({ ...makeRecord(), moves });
+  const bytes = await readFile(new URL("./web/engines/bridget-engine.wasm", import.meta.url));
+  const engine = await createWasmEngine(bytes, () => 0);
+  const { width, ...evaluation } = modelOptions(JSON.parse(await readFile(new URL(`./web/models/${BROWSER_MODEL_ID}.json`, import.meta.url))));
+  assert.equal(isEndgame(game), true);
+  const timed = { ...evaluation, ...SEARCH_LEVELS["very-deep"], verifyDecisive: true };
+  const shortlist = engine.chooseMove(game, timed);
+  assert.equal(shortlist.score, 0);
+  assert.equal(shortlist.move.token, "L@a8.1,a8.2,b8.1,c8.1");
+  assert.equal(solve(playMove(game, shortlist.move)).value, 0);
+  for (const [level, preset] of Object.entries(SEARCH_LEVELS)) {
+    const result = engine.chooseMove(game, {
+      ...evaluation, ...preset, ...WASM_SEARCH_LIMITS[level],
+      width: level === "standard" ? width : preset.width, verifyAllMoves: true,
+    });
+    assert.deepEqual(result.verification.moveBounds, [1, 1], level);
+    assert.equal(solve(playMove(game, result.move)).value, -1, level);
+    if (level === "very-deep") assert.equal(result.estimate, 0);
+  }
 });
 
 test("the Rust search retains the only defense to a one-move bridge inside the tree", async () => {

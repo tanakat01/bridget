@@ -44,6 +44,10 @@ In new games, Very Deep plays from the long-search book when it covers the posit
 
 Very Deep and book generation reserve about 30% of the time when selective search reports a win or loss. Verification includes every legal reply and looks for counterexamples or a move that can avoid loss. Early finishes leave more time for verification.
 
+Web版は、残り駒が両者合計6個以下の終盤と、直近2手の棋譜で手番側の勝ちが証明されている局面でも、推定値にかかわらず検証に時間を確保します。その場合は、勝ちが証明された定跡手をすぐ指せます。それ以外の定跡手は探索の候補として使います。
+
+In the browser, verification also gets time in any endgame with at most six pieces left in total and when either of the last two recorded moves proves a win for the side to move. This applies regardless of the new selective score. In these positions a proven winning book move can be played immediately, and other book moves serve as search hints.
+
 検討中は、現在探索している最初の着手とその候補番号、その手の前回の評価、直近で読み終えた手の評価を表示します。候補手の一覧は深さごとに更新します。枝刈りで得た評価の上限・下限はその旨を表示し、評価は黒視点にそろえます。
 
 Live analysis reports the root move being searched, its score from the previous depth when available, and the most recent root result. The MultiPV list updates after each completed depth. Bounds are labeled and scores use Black's perspective. [Stockfish UCI progress fields](https://github.com/official-stockfish/Stockfish/wiki/UCI-%26-Commands)

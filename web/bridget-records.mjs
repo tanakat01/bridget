@@ -26,7 +26,8 @@ function validEvaluation(entry) {
   return ((Number.isFinite(entry?.score) && Math.abs(entry.score) <= WIN)
     || (entry?.score === null && bounds && (bounds[0] !== -1 || bounds[1] !== 1)))
     && (entry.source === "search" || entry.source === "opening-book")
-    && Number.isInteger(entry.depth) && entry.depth > 0 && entry.depth <= MAX_PLIES;
+    && Number.isInteger(entry.depth) && entry.depth <= MAX_PLIES
+    && (entry.depth > 0 || (entry.depth === 0 && bounds && bounds[0] === bounds[1]));
 }
 
 export function recordEvaluation(analysis, turn) {

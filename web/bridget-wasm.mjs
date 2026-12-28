@@ -1,6 +1,6 @@
 import { DEFAULT_WEIGHTS, WIN } from "./bridget-ai.mjs";
 import { moveFromId, playMove } from "./bridget-rules.mjs";
-import { withVerification } from "./bridget-verification.mjs";
+import { VERIFICATION_FRACTION, withVerification } from "./bridget-verification.mjs";
 
 const CELLS = 64;
 const INPUT_BYTES = CELLS + 8 + 2;
@@ -102,11 +102,13 @@ export async function createWasmEngine(bytes, now = () => globalThis.performance
     chooseMove(game, {
       nodes = 450, movetime = Infinity, width = 14, depth = 5, weights = DEFAULT_WEIGHTS,
       searchToDeadline = false, preferredMove, book = false, multiPV, preferredMoves = [], tempoWeights, statistics = false,
-      verifyDecisive = false, onProgress,
+      verifyDecisive = false, verifyAllMoves = false, onProgress,
     } = {}) {
       if (game.outcome) return { move: null, nodes: 0, depth: 0, ...((book || multiPV) && { lines: [] }) };
-      const verify = searchToDeadline && verifyDecisive && !!wasm.bridget_verify;
-      const start = verify ? now() : 0;
+      const verifyEstimate = searchToDeadline && verifyDecisive && !!wasm.bridget_verify;
+      const verifyPosition = verifyAllMoves && !!wasm.bridget_verify;
+      const start = (verifyEstimate || verifyPosition) ? now() : 0;
+      const searchTime = verifyPosition ? movetime * (1 - VERIFICATION_FRACTION) : movetime;
       setPosition(game);
       const limit = Math.min(nodes, MAX_NODES);
       const preferred = preferredMove?.id ?? -1;
@@ -117,21 +119,21 @@ export async function createWasmEngine(bytes, now = () => globalThis.performance
         const hints = [...new Set([preferredMove, ...preferredMoves].filter(Boolean))].slice(0, MAX_MULTIPV);
         for (const hint of hints) playMove(game, hint);
         new Uint16Array(wasm.memory.buffer, wasm.bridget_hint_ptr(), hints.length).set(hints.map(({ id }) => id));
-        search = () => wasm.bridget_multipv(limit, movetime, width, searchToDeadline ? 0 : depth, multiPV, hints.length,
+        search = () => wasm.bridget_multipv(limit, searchTime, width, searchToDeadline ? 0 : depth, multiPV, hints.length,
           ...weights, ...(tempoWeights ?? [0, 0, 0, 0]));
       } else if (tempoWeights) {
         const searchTempo = wasm.bridget_search_with_tempo;
         if (!searchTempo) throw new Error("BRIDGET Wasm engine does not support the tempo evaluation");
         const mode = book ? 2 : searchToDeadline ? 1 : 0;
-        search = () => searchTempo(limit, movetime, width, depth, preferred, mode, ...weights, ...tempoWeights);
+        search = () => searchTempo(limit, searchTime, width, depth, preferred, mode, ...weights, ...tempoWeights);
       } else if (book || searchToDeadline) {
         const searchTimed = book ? wasm.bridget_search_book : wasm.bridget_search_timed;
-        search = () => searchTimed(movetime, width, preferred, ...weights);
+        search = () => searchTimed(searchTime, width, preferred, ...weights);
       } else {
-        search = () => wasm.bridget_search(limit, movetime, width, depth, ...weights);
+        search = () => wasm.bridget_search(limit, searchTime, width, depth, ...weights);
       }
       const id = runWithProgress(() => {
-        if (verify) wasm.bridget_reserve_verification(movetime * 0.3);
+        if (verifyEstimate && !verifyPosition) wasm.bridget_reserve_verification(movetime * VERIFICATION_FRACTION);
         return search();
       }, onProgress);
       const move = moveFromId(id);
@@ -156,10 +158,10 @@ export async function createWasmEngine(bytes, now = () => globalThis.performance
           result.lines.push(line);
         }
       }
-      if (verify && Math.abs(result.score) === WIN) {
+      if (verifyPosition || (verifyEstimate && Math.abs(result.score) === WIN)) {
         const remaining = movetime - (now() - start);
         if (remaining > 0) {
-          const claim = Math.sign(result.score);
+          const claim = result.score === WIN ? 1 : -1;
           onProgress?.({ type: "verification", token: move.token, depth: result.depth, nodes: result.nodes });
           const verification = verifyOutcome(game, move, claim, { movetime: remaining });
           return withVerification(result, { ...verification, preferred: move.token, claim });
