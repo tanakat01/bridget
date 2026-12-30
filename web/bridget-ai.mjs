@@ -18,7 +18,7 @@ const TIMED_MOVE_CACHE_LIMIT = 262_144;
 export const SEARCH_LEVELS = Object.freeze({
   fast: Object.freeze({ nodes: 90, movetime: 500, depth: 3, width: 8 }),
   standard: Object.freeze({ nodes: 450, movetime: 1600, depth: 5, width: 14 }),
-  deep: Object.freeze({ nodes: 2500, movetime: 5500, depth: 7, width: 22 }),
+  deep: Object.freeze({ movetime: 15_000, width: 22, searchToDeadline: true }),
   "very-deep": Object.freeze({ movetime: 55000, width: 22, searchToDeadline: true }),
 });
 

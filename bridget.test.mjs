@@ -439,21 +439,22 @@ test("the tempo model evaluates the mover's bridge context inside both search en
   assert.equal(engine.chooseMove(immediate, options).score, WIN);
 });
 
-test("very deep uses the deadline as the search budget on both backends", async () => {
-  const veryDeep = SEARCH_LEVELS["very-deep"];
-  assert.equal(veryDeep.movetime, 55_000);
-
+test("deep and very deep use their deadlines as the search budget on both backends", async () => {
   let ticks = 0;
   const clock = () => ticks++;
   const engine = await createWasmEngine(await readFile(new URL("./web/engines/bridget-engine.wasm", import.meta.url)), clock);
   const game = newGame();
-  const options = { ...veryDeep, movetime: 700, nodes: 1, depth: 1, clock, tempoWeights: [52, -1, -2, 1] };
-  for (const select of [chooseMove, engine.chooseMove]) {
-    ticks = 0;
-    const result = select(game, options);
-    assert.ok(ticks >= options.movetime);
-    assert.ok(result.nodes > options.nodes && result.depth > options.depth);
-    assert.doesNotThrow(() => playMove(game, result.move));
+  for (const [level, millis] of [["deep", 15_000], ["very-deep", 55_000]]) {
+    const preset = SEARCH_LEVELS[level];
+    assert.equal(preset.movetime, millis);
+    const options = { ...preset, movetime: 700, nodes: 1, depth: 1, clock, tempoWeights: [52, -1, -2, 1] };
+    for (const select of [chooseMove, engine.chooseMove]) {
+      ticks = 0;
+      const result = select(game, options);
+      assert.ok(ticks >= options.movetime);
+      assert.ok(result.nodes > options.nodes && result.depth > options.depth);
+      assert.doesNotThrow(() => playMove(game, result.move));
+    }
   }
 });
 

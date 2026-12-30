@@ -40,9 +40,13 @@ Among moves scored as losses, the engine prefers the move that delays defeat the
 
 In new games, Very Deep plays from the long-search book when it covers the position, in both human vs AI and AI vs AI games. For other positions it searches for up to about 55 seconds and uses the last fully completed depth. The AI can play sooner when it has only one legal move or verifies a short forced win against every reply. The game displays elapsed time during the search.
 
-「特に長い」と定跡生成では、選択探索が勝敗を推定したときに、持ち時間の約3割を目安に全合法手を対象とする検証に移ります。反証が見つかれば勝ち推定を確定扱いしません。負けを避ける手が証明できれば、その手を選べます。探索が早く終わった場合は残り時間を検証に使います。
+「長い」では最大15秒で反復深化し、探索中の経過秒数を表示します。定跡や短い勝ち筋がある局面では早く着手できます。
 
-Very Deep and book generation reserve about 30% of the time when selective search reports a win or loss. Verification includes every legal reply and looks for counterexamples or a move that can avoid loss. Early finishes leave more time for verification.
+Deep uses iterative deepening for up to 15 seconds and displays the elapsed search time. The AI can move earlier when it finds a book move or a short forced win.
+
+「長い」「特に長い」と定跡生成では、選択探索が勝敗を推定したときに、持ち時間の約3割を目安に全合法手を対象とする検証に移ります。反証が見つかれば勝ち推定を確定扱いしません。負けを避ける手が証明できれば、その手を選べます。探索が早く終わった場合は残り時間を検証に使います。
+
+Deep, Very Deep and book generation reserve about 30% of the time when selective search reports a win or loss. Verification includes every legal reply and looks for counterexamples or a move that can avoid loss. Early finishes leave more time for verification.
 
 Web版は、残り駒が両者合計6個以下の終盤と、直近2手の棋譜で手番側の勝ちが証明されている局面でも、推定値にかかわらず検証に時間を確保します。その場合は、勝ちが証明された定跡手をすぐ指せます。それ以外の定跡手は探索の候補として使います。
 

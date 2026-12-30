@@ -21,12 +21,13 @@ self.onmessage = async ({ data }) => {
   try {
     if (!Object.hasOwn(SEARCH_LEVELS, data.level)) throw new Error("unknown search level");
     const preset = SEARCH_LEVELS[data.level];
+    const veryDeep = data.level === "very-deep";
     const model = data.model ?? BROWSER_MODEL_ID;
     const browserModel = model === BROWSER_MODEL_ID || model === LEGACY_BROWSER_MODEL_ID;
     const { game } = replay({ ...makeRecord(), moves: data.moves });
     const verifyAllMoves = isEndgame(game) || data.knownWin === true;
     let preferredMove;
-    if (model === BROWSER_MODEL_ID && preset.searchToDeadline && data.studyBook === STUDY_BOOK_ID && !game.outcome) {
+    if (model === BROWSER_MODEL_ID && veryDeep && data.studyBook === STUDY_BOOK_ID && !game.outcome) {
       const placed = studyShard(game);
       if (!studyShards.has(placed)) studyShards.set(placed, loadStudyShard(placed).catch(() => null));
       const choice = studyBookChoice(await studyShards.get(placed), game, data.seed);
@@ -46,7 +47,7 @@ self.onmessage = async ({ data }) => {
       if (!books.has(id)) books.set(id, loadOpeningBook(id).catch(() => null));
       const book = await books.get(id);
       const choice = book?.model === model ? openingBookChoice(book, game, data.seed) : null;
-      if (choice && choice.score !== -WIN && !preset.searchToDeadline && !verifyAllMoves) {
+      if (choice && choice.score !== -WIN && !veryDeep && !verifyAllMoves) {
         const { move, score, depth } = choice;
         self.postMessage({ id: data.id, token: move.token, score, depth, backend: "opening-book" });
         return;
