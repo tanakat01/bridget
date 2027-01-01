@@ -56,6 +56,10 @@ In the browser, verification also gets time in any endgame with at most six piec
 
 Live analysis reports the root move being searched, its score from the previous depth when available, and the most recent root result. The MultiPV list updates after each completed depth. Bounds are labeled and scores use Black's perspective. [Stockfish UCI progress fields](https://github.com/official-stockfish/Stockfish/wiki/UCI-%26-Commands)
 
+検討モードでは、長時間定跡の候補を最大5手まで「定跡手」と表示します。候補を選ぶとその手を指せます。検討でも同じ手を読んだ場合は、探索値と定跡の値を同じ行に表示します。
+
+Analysis adds up to five playable moves labeled Book move from the long-search book. When analysis also finds a book move, its live score and book score appear on the same row.
+
 ## GitHub Pagesで公開 / Deploy to GitHub Pages
 
 1. `tanakat01/bridget` を空の公開リポジトリとして作成し、このソース一式を `main` ブランチへプッシュします。 / Create an empty public repository named `tanakat01/bridget` and push these files to `main`.

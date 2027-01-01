@@ -7,6 +7,7 @@ import {
 } from "./web/bridget-rules.mjs";
 import { SEARCH_LEVELS, TEMPO_FEATURE_NAMES, WIN, chooseMove, evaluate, features, fitWeights, tempoFeatures } from "./web/bridget-ai.mjs";
 import { analysisPath, createAnalysisTree } from "./web/bridget-analysis-tree.mjs";
+import { analysisCandidates } from "./web/bridget-analysis-view.mjs";
 import { BOOK_PLIES, BOOK_SCORE_GAP, OPENING_BOOK_ID, bookPosition, bookPositionKey, openingBookChoice, readBookPosition } from "./web/bridget-book.mjs";
 import { BROWSER_MODEL_ID, modelOptions } from "./web/bridget-model.mjs";
 import { makeRecord, recordEvaluation, recordedEvaluations, replay, runMatch } from "./web/bridget-records.mjs";
@@ -303,6 +304,21 @@ test("bundled self-play replays and never accepts moves past the result", async 
   assert.throws(() => replay({ ...record, moves: [...record.moves, "pass"] }), /already over/);
   assert.throws(() => replay({ ...record, result: { ...record.result, winner: "white" } }), /disagrees/);
   assert.throws(() => replay({ ...makeRecord(), moves: ["pass"] }), /move 1/);
+});
+
+test("analysis keeps book-only moves and combines both scores for a shared candidate", () => {
+  const [first, shared, extra] = legalMoves(newGame()).slice(0, 3).map(({ token }) => token);
+  const lines = [{ token: first, score: 12, pv: [first] }, { token: shared, score: 8, pv: [shared] }];
+  const book = [{ token: shared, score: 75, rank: 80 }, { token: extra, score: null, rank: 60 }];
+  assert.deepEqual(analysisCandidates(undefined, book), [
+    { token: shared, pv: [], book: book[0] },
+    { token: extra, pv: [], book: book[1] },
+  ]);
+  assert.deepEqual(analysisCandidates(lines, book), [
+    lines[0],
+    { ...lines[1], book: book[0] },
+    { token: extra, pv: [], book: book[1] },
+  ]);
 });
 
 test("analysis keeps the original line and alternate moves when navigating and reloading", async () => {

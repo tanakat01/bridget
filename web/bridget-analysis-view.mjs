@@ -6,6 +6,15 @@ import { blackBounds } from "./bridget-verification.mjs";
 
 const STORAGE = "bridget-analysis-1";
 
+export function analysisCandidates(lines = [], book = []) {
+  const byToken = new Map(lines.map(line => [line.token, line]));
+  for (const entry of book) {
+    const line = byToken.get(entry.token) ?? { token: entry.token, pv: [] };
+    byToken.set(entry.token, { ...line, book: entry });
+  }
+  return [...byToken.values()];
+}
+
 export function createAnalysisView(panel, t, onNavigate) {
   const get = (id) => panel.querySelector("#analysis-" + id);
   const start = get("start");
@@ -104,6 +113,11 @@ export function createAnalysisView(panel, t, onNavigate) {
           fail();
           return;
         }
+        if (data.type === "book") {
+          node.book = data.lines;
+          renderSearch();
+          return;
+        }
         if (data.type === "root" || data.type === "verification") {
           request.cursor = data;
           if (data.last) request.recent = data.last;
@@ -147,13 +161,13 @@ export function createAnalysisView(panel, t, onNavigate) {
   }
 
   function renderSearch() {
-    const { position, analysis } = tree.current;
+    const { position, analysis, book } = tree.current;
     start.disabled = position.outcome !== null || !!active;
     stop.disabled = !active;
     best.disabled = position.outcome !== null || !!active?.advance;
     renderProgress();
     const focused = candidates.contains(document.activeElement) ? document.activeElement.dataset.token : null;
-    const rows = (analysis?.lines ?? []).map(({ token, score, pv, bounds }) => {
+    const rows = analysisCandidates(analysis?.lines, book).map(({ token, score, pv, bounds, book }) => {
       const item = document.createElement("li");
       const button = document.createElement("button");
       button.type = "button";
@@ -161,7 +175,16 @@ export function createAnalysisView(panel, t, onNavigate) {
       const move = document.createElement("strong");
       move.textContent = notation(token);
       const value = document.createElement("span");
-      value.textContent = scoreLabel(score, bounds);
+      if (pv.length) value.textContent = scoreLabel(score, bounds);
+      if (book) {
+        const label = document.createElement("span");
+        label.className = "analysis-book-value";
+        const stored = book.score ?? book.rank;
+        const key = book.score == null && Number.isFinite(book.rank) ? "analysisBookBacked" : "analysisBookScored";
+        label.textContent = Number.isFinite(stored) || book.bounds
+          ? t(key, { score: scoreLabel(stored, book.bounds) }) : t("analysisBookMove");
+        value.append(label);
+      }
       button.append(move, value);
       item.append(button);
       if (pv.length > 1) {

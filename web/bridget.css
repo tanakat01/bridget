@@ -345,6 +345,7 @@ span.piece-tile strong { font-size: 14px; }
 }
 .analysis-candidates button strong { color: var(--accent); overflow-wrap: anywhere; }
 .analysis-candidates button span { flex: 0 1 auto; text-align: right; font-variant-numeric: tabular-nums; }
+.analysis-book-value { display: block; color: var(--muted); }
 .analysis-candidates small {
   display: block;
   padding: 0 4px 6px;
