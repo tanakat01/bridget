@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
 import {
-  BLACK, WHITE, CELL_BITS, PASS, applyLegalMove, bridges, canEverCover, canPlace, edgeCounts,
+  BLACK, WHITE, CELL_BITS, PASS, RULES_ID, applyLegalMove, bridges, canEverCover, canPlace, edgeCounts,
   legalMoves, newGame, parseMove, perft, playMove, positionKey, transformMove, winningPath, winningPlacement,
 } from "./web/bridget-rules.mjs";
 import { SEARCH_LEVELS, TEMPO_FEATURE_NAMES, WIN, chooseMove, evaluate, features, fitWeights, tempoFeatures } from "./web/bridget-ai.mjs";
@@ -141,6 +141,44 @@ test("the long-search book retains search scores and maps deep entries to any bo
   const unlisted = shards[studyShard(uncovered)].positions;
   assert.equal(studyBookChoice(unlisted, uncovered), null);
   assert.deepEqual(studyContinuations(unlisted, uncovered), []);
+});
+
+test("Deep uses the study book even when a saved game lacks the book ID", async (context) => {
+  const { moves, positions } = replay(await gameFile("paper"));
+  const prefix = moves.slice(0, BOOK_PLIES + 1).map(({ token }) => token);
+  const game = positions[prefix.length];
+  const move = legalMoves(game)[0];
+  const { key, symmetry } = bookPosition(game);
+  const placed = studyShard(game);
+  const book = {
+    id: STUDY_BOOK_ID, model: BROWSER_MODEL_ID, rules: RULES_ID, placed,
+    positions: { [key]: [9, [transformMove(move, symmetry).id, 40, 40]] },
+  };
+  const url = new URL(`./web/books/${STUDY_BOOK_ID}/${placed}.json`, import.meta.url);
+  context.mock.method(globalThis, "fetch", async (requested) => {
+    assert.equal(requested.href, url.href);
+    return new Response(JSON.stringify(book));
+  });
+
+  const messages = [];
+  const previousSelf = globalThis.self;
+  globalThis.self = { postMessage: message => messages.push(message) };
+  context.after(() => {
+    if (previousSelf === undefined) delete globalThis.self;
+    else globalThis.self = previousSelf;
+  });
+  await import("./web/bridget-worker.mjs");
+  const requests = [
+    { level: "deep", studyBook: STUDY_BOOK_ID },
+    { level: "deep" },
+    { level: "very-deep", studyBook: STUDY_BOOK_ID },
+  ];
+  for (const request of requests) {
+    await self.onmessage({ data: { ...request, id: 1, moves: prefix } });
+    assert.deepEqual(messages.pop(), {
+      id: 1, token: move.token, score: 40, depth: 9, bounds: undefined, backend: "opening-book", book: STUDY_BOOK_ID,
+    });
+  }
 });
 
 test("game annotations use Black's perspective and preserve unscored moves", async () => {

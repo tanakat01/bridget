@@ -536,6 +536,7 @@ function setupGame() {
   gameMoves = [];
   liveEvaluationPly = null;
   const botMatch = config.mode === "ai";
+  const useStudyBook = [BLACK, WHITE].some(color => SEARCH_LEVELS[seatLevel(color)].searchToDeadline);
   gameRecord = makeRecord({
     players: {
       black: botMatch || config.color !== BLACK ? aiName(seatLevel(BLACK)) : t("you"),
@@ -545,7 +546,7 @@ function setupGame() {
     settings: {
       engineVersion: ENGINE_VERSION, aiModel: BROWSER_MODEL_ID, blackLevel: seatLevel(BLACK), whiteLevel: seatLevel(WHITE),
       openingBook: botMatch ? OPENING_BOOK_ID : undefined,
-      studyBook: (config.level === "very-deep" || (botMatch && config.whiteLevel === "very-deep")) ? STUDY_BOOK_ID : undefined,
+      studyBook: useStudyBook ? STUDY_BOOK_ID : undefined,
     },
   });
   pause = false;

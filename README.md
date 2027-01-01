@@ -36,9 +36,9 @@ The chart below the board plots a separate line for each AI from Black's perspec
 
 Among moves scored as losses, the engine prefers the move that delays defeat the longest against the opponent's fastest winning replies. If the book suggests a move scored as a loss, the engine searches the position before playing.
 
-新規対局で「特に長い」を選ぶと、人間対AIでもAI対AIでも、長時間の自己対局研究で調べた局面では定跡から着手します。定跡にない局面では最大約55秒を使い、最後まで読み切った深さの結果を使います。合法手が1つだけの場合や、全応手確認で短い勝ち筋が証明できた場合は早く着手します。思考中は対局画面に経過秒数が表示されます。
+「長い」「特に長い」では、人間対AIでもAI対AIでも、長時間の自己対局研究で調べた局面の定跡を先に参照します。「特に長い」で探索する場合は最大約55秒を使い、最後まで読み切った深さの結果を使います。合法手が1つだけの場合や、全応手確認で短い勝ち筋が証明できた場合は早く着手します。思考中は対局画面に経過秒数が表示されます。
 
-In new games, Very Deep plays from the long-search book when it covers the position, in both human vs AI and AI vs AI games. For other positions it searches for up to about 55 seconds and uses the last fully completed depth. The AI can play sooner when it has only one legal move or verifies a short forced win against every reply. The game displays elapsed time during the search.
+Deep and Very Deep check the long-search book first in human vs AI and AI vs AI games. When Very Deep searches, it uses up to about 55 seconds and returns the last fully completed depth. The AI can play sooner when it has only one legal move or verifies a short forced win against every reply. The game displays elapsed time during the search.
 
 「長い」では最大15秒で反復深化し、探索中の経過秒数を表示します。定跡や短い勝ち筋がある局面では早く着手できます。
 
@@ -180,11 +180,11 @@ node --cpu-prof --cpu-prof-dir=/tmp research/benchmark-rust.mjs --only search \
 
 ### AI対AIの定跡 / AI opening book
 
-新規のAI対AIでは、最初の4手に `web/books/opening-tempo-v2.json` を使います。盤面の8対称で局面を共有し、着手は正規化した座標で保存します。参照時に対局の向きへ戻します。4手読みの評価が最上位候補から6点以内の手を最大4つ収録し、評価が高い手ほど選ばれやすくしています。配布版には21局面あり、初手は対称性を除いて4候補、4手目までの進行は22通りです。棋譜の乱数種 `seed` と `settings.openingBook` によって、再開時にも同じ条件で定跡手を選びます。「特に長い」では長時間定跡を優先して参照します。
+新規のAI対AIでは、最初の4手に `web/books/opening-tempo-v2.json` を使います。盤面の8対称で局面を共有し、着手は正規化した座標で保存します。参照時に対局の向きへ戻します。4手読みの評価が最上位候補から6点以内の手を最大4つ収録し、評価が高い手ほど選ばれやすくしています。配布版には21局面あり、初手は対称性を除いて4候補、4手目までの進行は22通りです。棋譜の乱数種 `seed` と `settings.openingBook` によって、再開時にも同じ条件で定跡手を選びます。「長い」「特に長い」では長時間定跡を優先して参照します。
 
 ビルド済みのWasmと同梱の評価モデルから定跡を再生成できます。空盤では対称性を除いた全候補を読み、それ以降は通常探索の選択手と静的評価の上位候補を合わせて最大48手を読みます。
 
-For the first four plies of new AI vs AI games, the app samples up to four book moves whose four-ply scores are within six points of the top candidate. Better-scoring moves get more weight. The book shares positions across the board's eight symmetries and maps moves back to the current board. It contains 21 positions, four symmetry-distinct first moves and 22 possible four-ply lines. The record stores the random seed and book ID. Very Deep checks the long-search book first. Rebuild the small book with the command below.
+For the first four plies of new AI vs AI games, the app samples up to four book moves whose four-ply scores are within six points of the top candidate. Better-scoring moves get more weight. The book shares positions across the board's eight symmetries and maps moves back to the current board. It contains 21 positions, four symmetry-distinct first moves and 22 possible four-ply lines. The record stores the random seed and book ID. Deep and Very Deep check the long-search book first. Rebuild the small book with the command below.
 
 ```sh
 node research/build-book.mjs
